@@ -104,10 +104,11 @@ Follows the prototype plan in [DESIGN.md](DESIGN.md). Items marked **⚠ open** 
 - [x] Command vassal troops for a limited time — ⚠ open: placeholder 12s per lord per wave
 - [x] Command time shown in the inspector
 
-## Phase 4 — Polish (not started)
+## Phase 4 — Polish
 
-- [ ] Real art for tiles, units, castles
-- [ ] Sound
-- [ ] Card art and readable card layout
-- [ ] Deck-changing rules between waves
-- [ ] Balance pass with playtests (bot currently reaches waves 6–10)
+- [x] Placeholder art, drawn in code: textured terrain, fog wisps, unit silhouettes per type (spear / shield / lance) that face their target, hit flash, sparks, death puffs, castles with towers that grow per level and owner banners
+- [x] Procedural sound effects (synthesized at startup, positional, rate-limited; M to mute)
+- [x] Card faces: title, terrain art or character crest, yields or trait, hotkey, tooltip
+- [ ] Deck-changing rules between waves — **your design call**
+- [ ] Real art and sound assets
+- [~] Balance pass: a scripted "smart" bot now reaches waves 6–11 (see README). Needs human playtesting to set the real difficulty target.

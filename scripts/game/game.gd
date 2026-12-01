@@ -34,6 +34,8 @@ var selected_hex := Vector2i.ZERO
 var has_selected_hex := false
 var selected_units: Array[Unit] = []
 var debug_overlay := false
+var sfx: Sfx
+var _fx_layer: Node2D
 
 var message := ""
 var message_time_left := 0.0
@@ -46,6 +48,10 @@ var _drag_start := Vector2.ZERO
 
 
 func _ready() -> void:
+	sfx = Sfx.new()
+	add_child(sfx)
+	_fx_layer = Node2D.new()
+	add_child(_fx_layer)
 	hex_map.owner_colors[HexMap.PLAYER] = PLAYER_COLOR
 	hex_map.place_tile(HexMap.HOME, Terrain.Type.PLAINS, HexMap.PLAYER)
 	home_castle = _create_castle(HexMap.HOME, HexMap.PLAYER, Balance.HOME_CASTLE_HP, true)
@@ -74,6 +80,16 @@ func _process(delta: float) -> void:
 			_tick_vassal_command(delta)
 			if _spawn_queue.is_empty() and enemies().is_empty():
 				_end_wave()
+
+
+func spawn_fx(kind: int, pos: Vector2, color: Color) -> void:
+	var fx := Fx.new()
+	fx.kind = kind
+	fx.color = color
+	fx.position = pos
+	if kind == Fx.Kind.RING:
+		fx.life = 0.9
+	_fx_layer.add_child(fx)
 
 
 func is_running() -> bool:
@@ -114,6 +130,7 @@ func start_wave() -> void:
 	_spawn_timer = 0.0
 	for lord in lords.values():
 		lord.command_time_left = lord.command_duration()
+	sfx.play_ui("horn")
 	notify("Wave %d has begun" % wave)
 	state_changed.emit()
 
@@ -121,6 +138,7 @@ func start_wave() -> void:
 func _end_wave() -> void:
 	if wave >= Balance.WAVE_COUNT:
 		phase = Phase.WON
+		sfx.play_ui("victory")
 		hud.show_end(true)
 		state_changed.emit()
 		return
@@ -271,8 +289,11 @@ func player_castles() -> Array:
 
 func _on_castle_fallen(c: Castle) -> void:
 	castles.erase(c)
+	spawn_fx(Fx.Kind.RING, c.position, Color.WHITE)
+	sfx.play("fall", c.position, 0.0)
 	if c.is_home:
 		phase = Phase.LOST
+		sfx.play_ui("defeat")
 		hud.show_end(false)
 		state_changed.emit()
 		return
@@ -365,6 +386,7 @@ func select_card(index: int) -> void:
 	if phase != Phase.BUILD or index >= deck.hand.size():
 		return
 	selected_card = -1 if selected_card == index else index
+	sfx.play_ui("select")
 	state_changed.emit()
 
 
@@ -387,6 +409,7 @@ func play_card(index: int, hex: Vector2i) -> bool:
 	var card := deck.play(index)
 	if card.kind == Card.Kind.LAND:
 		hex_map.place_tile(hex, card.terrain)
+		sfx.play("place", hex_map.hex_center(hex), 0.0)
 	elif can_seat_lord(hex):
 		_create_lord(card, hex)
 	else:
@@ -421,6 +444,7 @@ func _create_lord(card: Card, hex: Vector2i) -> Lord:
 	hex_map.set_tile_owner(hex, lord.id)
 	lord.castle = _create_castle(hex, lord.id, Balance.LORD_CASTLE_HP + lord.castle_hp_bonus(), false)
 	_lord_recruit(lord)
+	sfx.play_ui("coin")
 	notify("%s is now your vassal" % lord.lord_name)
 	return lord
 
@@ -432,21 +456,57 @@ func _add_retainer(lord: Lord, card: Card) -> void:
 		lord.castle.hp += Balance.TRAIT_CASTLE_HP
 		lord.castle.queue_redraw()
 	_lord_recruit(lord)
+	sfx.play_ui("coin")
 	notify("%s enters the service of %s" % [card.character_name, lord.lord_name])
 
 
-## Lords spend their own gold on troops, following the recruit pattern, up to their support cap.
+## Lords spend their own gold on troops, drifting toward their troop ratio, up to their
+## support cap. They buy whichever type they're most short of; if that type doesn't fit
+## their remaining support they take the next-most-needed that does; if they can't
+## afford it, they save their gold for next phase.
 func _lord_recruit(lord: Lord) -> void:
 	if lord.castle == null or not lord.castle.alive:
 		return
 	while true:
-		var t: int = Balance.LORD_RECRUIT_PATTERN[lord.recruited % Balance.LORD_RECRUIT_PATTERN.size()]
-		var stats: Dictionary = Balance.UNITS[t]
-		if lord.gold < stats["cost"] or support_used(lord.id) + stats["support"] > support_cap(lord.id):
+		var counts := _lord_troop_counts(lord)
+		var headroom := support_cap(lord.id) - support_used(lord.id)
+		var t := -1
+		for candidate in Game.types_by_need(counts, lord.troop_ratio):
+			if Balance.UNITS[candidate]["support"] <= headroom:
+				t = candidate
+				break
+		if t < 0 or lord.gold < Balance.UNITS[t]["cost"]:
 			return
-		lord.gold -= stats["cost"]
-		lord.recruited += 1
+		lord.gold -= Balance.UNITS[t]["cost"]
 		_queue_or_spawn(t, lord.castle)
+
+
+## The lord's troops by type, counting knights still in training.
+func _lord_troop_counts(lord: Lord) -> Dictionary:
+	var counts := {}
+	for t in lord.troop_ratio:
+		counts[t] = 0
+	for u in units_of(lord.id):
+		counts[u.type] = counts.get(u.type, 0) + 1
+	for entry in lord.castle.training:
+		counts[entry["type"]] = counts.get(entry["type"], 0) + 1
+	return counts
+
+
+## Unit types ordered from most to least needed to move `counts` toward `ratio`
+## (largest shortfall against the ratio's share of one more unit comes first).
+static func types_by_need(counts: Dictionary, ratio: Dictionary) -> Array:
+	var weight_total := 0.0
+	var unit_total := 1
+	for t in ratio:
+		weight_total += ratio[t]
+		unit_total += counts.get(t, 0)
+	var types: Array = ratio.keys()
+	types.sort_custom(func(a, b):
+		var need_a: float = ratio[a] / weight_total * unit_total - counts.get(a, 0)
+		var need_b: float = ratio[b] / weight_total * unit_total - counts.get(b, 0)
+		return need_a > need_b)
+	return types
 
 
 func _queue_or_spawn(t: int, castle: Castle) -> void:
@@ -468,6 +528,7 @@ func can_claim(hex: Vector2i) -> bool:
 func claim(hex: Vector2i) -> void:
 	if can_claim(hex):
 		hex_map.set_tile_owner(hex, HexMap.PLAYER)
+		sfx.play_ui("place")
 		state_changed.emit()
 
 
@@ -511,6 +572,7 @@ func build_castle(hex: Vector2i) -> void:
 	if can_build_castle(hex):
 		money -= Balance.CASTLE_BUILD_COST
 		_create_castle(hex, HexMap.PLAYER, Balance.CASTLE_HP, false)
+		sfx.play_ui("coin")
 		state_changed.emit()
 
 
@@ -526,6 +588,7 @@ func upgrade_castle(c: Castle) -> void:
 		c.max_hp += Balance.CASTLE_HP_PER_LEVEL
 		c.hp += Balance.CASTLE_HP_PER_LEVEL
 		c.queue_redraw()
+		sfx.play_ui("coin")
 		state_changed.emit()
 
 
@@ -540,6 +603,7 @@ func recruit(c: Castle, t: int) -> void:
 	if can_recruit(c, t):
 		money -= Balance.UNITS[t]["cost"]
 		_queue_or_spawn(t, c)
+		sfx.play_ui("coin")
 		state_changed.emit()
 
 
@@ -581,6 +645,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			start_wave()
 		elif key == KEY_X:
 			clear_selected_orders()
+		elif key == KEY_M:
+			notify("Sound off" if sfx.toggle_mute() else "Sound on")
 		elif key == KEY_F1:
 			hud.toggle_debug()
 		elif key >= KEY_1 and key <= KEY_9:

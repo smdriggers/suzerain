@@ -66,13 +66,13 @@ const RETARGET_INTERVAL := 0.3
 const START_MONEY := 80
 const STARTING_TROOPS := [UnitType.LIGHT, UnitType.LIGHT, UnitType.HEAVY]
 ## OPEN: ownership cap growth. Placeholder: base cap, +N per extra player castle.
-const PLAYER_TILE_CAP := 7
+const PLAYER_TILE_CAP := 9
 const CAP_PER_EXTRA_CASTLE := 3
 
 const HOME_CASTLE_HP := 400.0
 const CASTLE_HP := 200.0
 const LORD_CASTLE_HP := 150.0
-const CASTLE_BUILD_COST := 60
+const CASTLE_BUILD_COST := 45
 const CASTLE_UPGRADE_COST := 50
 const CASTLE_MAX_LEVEL := 3
 const CASTLE_HP_PER_LEVEL := 100.0
@@ -89,10 +89,12 @@ const CASTLE_ATTACK_RANGE := 110.0
 const CASTLE_DAMAGE_TAKEN_MULT := 0.5
 
 # --- Lords -------------------------------------------------------------------
-## OPEN: how lords raise troops. Placeholder: lords spend their own land's gold,
-## recruiting automatically in this repeating order, up to their support cap.
+## OPEN: how lords raise troops. Placeholder: lords spend their own land's gold
+## automatically, up to their support cap.
 const LORD_START_GOLD := 30
-const LORD_RECRUIT_PATTERN := [UnitType.LIGHT, UnitType.HEAVY, UnitType.LIGHT, UnitType.HEAVY, UnitType.KNIGHT]
+## DECIDED: most vassals drift toward 1 knight : 2 heavies : 4 lights. Each lord
+## copies this on creation, so individual lords can be given a different mix later.
+const LORD_TROOP_RATIO := {UnitType.KNIGHT: 1, UnitType.HEAVY: 2, UnitType.LIGHT: 4}
 ## OPEN: command time limit. Placeholder: seconds of direct command per lord per wave.
 const VASSAL_COMMAND_SECONDS := 12.0
 

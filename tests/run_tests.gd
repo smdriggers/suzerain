@@ -24,6 +24,8 @@ func _run() -> void:
 	_test_hex()
 	print("== waves")
 	_test_waves()
+	print("== vassal troop ratio")
+	_test_troop_ratio()
 	print("== pathing")
 	await _test_pathing()
 	print("== game")
@@ -53,6 +55,22 @@ func _test_waves() -> void:
 	check(w12.size() == 4, "wave 12 comes from four directions")
 	for d in w12:
 		check(not w12[d].is_empty(), "wave 12 direction %s has enemies" % d)
+
+
+func _test_troop_ratio() -> void:
+	var ratio := Balance.LORD_TROOP_RATIO
+	var counts := {Balance.UnitType.KNIGHT: 0, Balance.UnitType.HEAVY: 0, Balance.UnitType.LIGHT: 0}
+	for i in 14:
+		var t: int = Game.types_by_need(counts, ratio)[0]
+		counts[t] += 1
+		if i == 6:
+			check(counts[Balance.UnitType.KNIGHT] == 1 and counts[Balance.UnitType.HEAVY] == 2 \
+				and counts[Balance.UnitType.LIGHT] == 4, "first 7 vassal recruits are 1:2:4")
+	check(counts[Balance.UnitType.KNIGHT] == 2 and counts[Balance.UnitType.HEAVY] == 4 \
+		and counts[Balance.UnitType.LIGHT] == 8, "first 14 vassal recruits are 2:4:8")
+	# Drift: a lord that lost its lights rebuilds lights first.
+	var skewed := {Balance.UnitType.KNIGHT: 1, Balance.UnitType.HEAVY: 2, Balance.UnitType.LIGHT: 0}
+	check(Game.types_by_need(skewed, ratio)[0] == Balance.UnitType.LIGHT, "lord missing lights recruits lights first")
 
 
 func _test_pathing() -> void:

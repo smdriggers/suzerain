@@ -9,8 +9,8 @@ var color := Color.WHITE
 var castle: Castle
 var gold := 0
 var retainers: Array[Card] = []
-## How many troops this lord has recruited, used to walk the recruit pattern.
-var recruited := 0
+## The troop mix this lord drifts toward: unit type -> weight.
+var troop_ratio: Dictionary = Balance.LORD_TROOP_RATIO.duplicate()
 var command_time_left := 0.0
 
 

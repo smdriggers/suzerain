@@ -1,0 +1,130 @@
+class_name CardView
+extends Button
+## A card in the hand, drawn as a card face: title, art, and what it gives.
+
+const SIZE := Vector2(118, 150)
+const PARCHMENT := Color("e8dcc0")
+const INK := Color("2b2118")
+const TRAIT_COLORS := {
+	"marshal": Color("8e3b3b"),
+	"castellan": Color("5a5f6b"),
+	"champion": Color("b0752a"),
+	"herald": Color("3b6e8e"),
+	"steward": Color("4d7a3d"),
+}
+
+var card: Card
+var hotkey := 0
+var _hovered := false
+
+
+func setup(c: Card, key: int, is_selected: bool, enabled: bool) -> void:
+	card = c
+	hotkey = key
+	text = ""
+	toggle_mode = true
+	focus_mode = Control.FOCUS_NONE
+	custom_minimum_size = SIZE
+	set_pressed_no_signal(is_selected)
+	disabled = not enabled
+	tooltip_text = _tooltip()
+	flat = true
+	mouse_entered.connect(_set_hover.bind(true))
+	mouse_exited.connect(_set_hover.bind(false))
+	toggled.connect(func(_on: bool): queue_redraw())
+
+
+func _set_hover(on: bool) -> void:
+	_hovered = on
+	queue_redraw()
+
+
+func _draw() -> void:
+	if card == null:
+		return
+	var lift := -8.0 if button_pressed else (-3.0 if _hovered and not disabled else 0.0)
+	var r := Rect2(Vector2(2, 2 + lift), size - Vector2(4, 4))
+	var font := get_theme_default_font()
+	var dim := 0.55 if disabled else 1.0
+	var face := PARCHMENT if card.kind == Card.Kind.CHARACTER else (Terrain.COLORS[card.terrain] as Color).lerp(PARCHMENT, 0.55)
+	face = face.darkened(1.0 - dim)
+
+	# Body
+	draw_rect(Rect2(r.position + Vector2(3, 4), r.size), Color(0, 0, 0, 0.35))
+	_round_rect(r, face)
+	var border := Color("f2d36b") if button_pressed else INK.lerp(face, 0.3)
+	_round_rect_outline(r, border, 3.0 if button_pressed else 1.5)
+
+	# Hotkey badge
+	draw_circle(r.position + Vector2(12, 12), 8.0, INK)
+	draw_string(font, r.position + Vector2(4, 16), str(hotkey), HORIZONTAL_ALIGNMENT_CENTER, 16, 12, PARCHMENT)
+
+	# Title
+	draw_string(font, r.position + Vector2(22, 17), card.title(), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 26, 14, INK)
+
+	# Art window
+	var art := Rect2(r.position + Vector2(8, 26), Vector2(r.size.x - 16, 62))
+	if card.kind == Card.Kind.LAND:
+		draw_rect(art, (Terrain.COLORS[card.terrain] as Color).darkened(1.0 - dim))
+		Terrain.draw_art(self, card.terrain, art.get_center(), 1.05, card.terrain * 31 + 5)
+	else:
+		var tc: Color = TRAIT_COLORS.get(card.trait_id, Color.GRAY)
+		draw_rect(art, tc.darkened(0.35 + (1.0 - dim)))
+		_draw_crest(art.get_center(), tc.lightened(0.15).darkened(1.0 - dim), card.character_name.substr(0, 1))
+	draw_rect(art, INK, false, 1.0)
+
+	# Footer text
+	var y := art.end.y + 15.0
+	if card.kind == Card.Kind.LAND:
+		draw_string(font, Vector2(r.position.x + 8, y), "+%d troops" % Balance.TERRAIN_SUPPORT[card.terrain], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
+		draw_string(font, Vector2(r.position.x + 8, y + 15), "+%d gold" % Balance.TERRAIN_MONEY[card.terrain], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
+		if card.terrain == Terrain.Type.MOUNTAINS:
+			draw_string(font, Vector2(r.position.x + 8, y + 30), "Blocks movement", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, INK.lightened(0.3))
+		else:
+			var unit_name := _favoured_unit(card.terrain)
+			draw_string(font, Vector2(r.position.x + 8, y + 30), "%s fight better" % unit_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, INK.lightened(0.3))
+	else:
+		draw_string(font, Vector2(r.position.x + 8, y), card.trait_id.capitalize(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
+		var desc: String = Balance.TRAITS[card.trait_id]
+		draw_multiline_string(font, Vector2(r.position.x + 8, y + 15), desc, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 14, 11, 2, INK.lightened(0.3))
+
+
+func _draw_crest(c: Vector2, col: Color, initial: String) -> void:
+	var shield := PackedVector2Array([
+		c + Vector2(-18, -22), c + Vector2(18, -22), c + Vector2(18, 4), c + Vector2(0, 24), c + Vector2(-18, 4)])
+	draw_colored_polygon(shield, col)
+	shield.append(shield[0])
+	draw_polyline(shield, INK, 2.0)
+	var font := get_theme_default_font()
+	draw_string(font, c + Vector2(-18, 9), initial, HORIZONTAL_ALIGNMENT_CENTER, 36, 24, PARCHMENT)
+
+
+func _favoured_unit(terrain: int) -> String:
+	for t in Balance.UNITS:
+		if Balance.UNITS[t]["terrain"] == terrain:
+			return Balance.UNITS[t]["name"] + "s"
+	return ""
+
+
+func _tooltip() -> String:
+	if card.kind == Card.Kind.LAND:
+		return "%s land. Play on an open hex touching known land.\nIts owner gets +%d troop support and +%d gold per phase." % [
+			card.title(), Balance.TERRAIN_SUPPORT[card.terrain], Balance.TERRAIN_MONEY[card.terrain]]
+	return "%s — %s.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land to make them that lord's retainer." % [
+		card.character_name, Balance.TRAITS[card.trait_id]]
+
+
+func _round_rect(r: Rect2, col: Color) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(7)
+	draw_style_box(sb, r)
+
+
+func _round_rect_outline(r: Rect2, col: Color, width: float) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.draw_center = false
+	sb.border_color = col
+	sb.set_border_width_all(int(width))
+	sb.set_corner_radius_all(7)
+	draw_style_box(sb, r)

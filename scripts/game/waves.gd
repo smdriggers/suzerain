@@ -8,7 +8,7 @@ const SECTOR_HALF_ANGLE := 35.0
 
 ## direction name -> Array of unit types.
 static func composition(wave: int) -> Dictionary:
-	var total := 2 + 2 * wave + int(wave * wave / 12.0)
+	var total := 2 + 2 * wave + int(wave * wave / 24.0)
 	var dir_count := clampi(1 + int(wave / 4.0), 1, 4)
 	var dirs: Array = DIRECTIONS.keys()
 	dirs.shuffle()
