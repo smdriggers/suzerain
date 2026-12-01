@@ -1,8 +1,15 @@
 class_name Terrain
 extends RefCounted
-## Terrain types and their properties. Numbers are placeholders — see docs/DESIGN.md.
+## Terrain types. Yields live in Balance.
 
 enum Type { PLAINS, HILLS, WOODS, MOUNTAINS }
+
+const NAMES := {
+	Type.PLAINS: "Plains",
+	Type.HILLS: "Hills",
+	Type.WOODS: "Woods",
+	Type.MOUNTAINS: "Mountains",
+}
 
 const COLORS := {
 	Type.PLAINS: Color("9bb85a"),
@@ -12,5 +19,5 @@ const COLORS := {
 }
 
 
-static func is_passable(type: Type) -> bool:
+static func is_passable(type: int) -> bool:
 	return type != Type.MOUNTAINS

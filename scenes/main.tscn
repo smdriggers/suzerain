@@ -1,12 +1,22 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/game/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/map/hex_map.gd" id="2_hexmap"]
+[ext_resource type="Script" path="res://scripts/game/camera_rig.gd" id="3_camera"]
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="4_hud"]
 
 [node name="Main" type="Node2D"]
-script = ExtResource("1_main")
-
-[node name="Camera2D" type="Camera2D" parent="."]
+script = ExtResource("1_game")
 
 [node name="HexMap" type="Node2D" parent="."]
 script = ExtResource("2_hexmap")
+
+[node name="Castles" type="Node2D" parent="."]
+
+[node name="Units" type="Node2D" parent="."]
+
+[node name="Camera2D" type="Camera2D" parent="."]
+script = ExtResource("3_camera")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("4_hud")

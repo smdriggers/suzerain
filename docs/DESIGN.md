@@ -101,14 +101,38 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 | Woods | Yes | Light | ? | ? |
 | Mountains | No | — | ? | ? |
 
-- **Open:** All support/money numbers. Possibly more terrain types.
+- **Open:** All support/money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
+
+## Prototype placeholders (not yet design decisions)
+
+Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` or noted in code — confirm, change, or cut.
+
+| Question | Placeholder in the prototype |
+|---|---|
+| How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
+| Ownership cap growth | Base 7 tiles, +3 per extra player castle. |
+| Lord troops | Lords collect their land's gold and auto-recruit (Light, Heavy, Light, Heavy, Knight, repeat) up to their support cap. No tribute. |
+| Retainer effects | Five traits — Marshal (+3 support), Castellan (+100 castle HP), Champion (+20% attack), Herald (+8s command time), Steward (+4 gold/phase). A lord's own trait applies too. |
+| Knight recovery | Knights take 2 build phases to train. |
+| Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |
+| Draws | Start with 5 cards, draw 3 per build phase, hand limit 8. Discard reshuffles when the deck runs out. |
+| Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
+| Response radius | Player troops respond to spotted enemies within 4 hexes of their castle; vassals respond on their lord's land (or next to the castle). |
+| Defender in a split fight | The friendly side's hex (the side holding the land). |
+| Vassal command limit | 12s of direct command per lord per wave, draining only while their troops are under your orders. |
+| **Castles shoot** | Castles fire at the nearest spotted enemy in range. Added because defenders otherwise lose every even fight. |
+| **Siege is slow** | Soldiers deal half damage to castles. |
+| **Attacking reveals** | An enemy that strikes is spotted for 2s even in fog — otherwise enemies could grind a castle down from an adjacent fog hex, unseen and unanswered. |
+| Unreachable castles | If mountains wall off every castle, enemies give up and leave the field (so a wave can always end). |
 
 ## Tech
 
 - **Decided:** Godot 4.7 (standard build) → GDScript.
 - Hex math: axial coordinates (`scripts/hex/hex_coord.gd`), pointy-top hexes.
-- Movement: `NavigationServer2D`, with mountain hexes cut out of the nav mesh; `NavigationAgent2D` avoidance between units.
-- "Don't path through a soldier" approximation: treat a target as blocked if a shape cast along the first path segment hits a friendly unit.
+- Movement: units move freely in continuous space. When a straight line is blocked by mountains they route via `AStar2D` over hex centers, skipping ahead whenever a straight shortcut is clear. (Simpler and easier to test than a baked navigation mesh; revisit if movement looks wrong.)
+- Crowding: simple separation push between units, not `NavigationAgent2D` avoidance.
+- "Don't path through a soldier" approximation: a target is blocked if another soldier sits on the straight line to it. If every candidate is blocked, take the nearest anyway.
+- Tests: `tests/run_tests.gd` (unit + integration), `tests/soak.gd` (a bot plays 12 waves), `tests/screenshot.gd` (renders a frame). Commands in the README.
 
 ## Prototype plan
 

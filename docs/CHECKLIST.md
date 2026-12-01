@@ -1,6 +1,6 @@
 # Suzerain — Implementation Checklist
 
-Follows the prototype plan in [DESIGN.md](DESIGN.md). Items marked **⚠ open** depend on an undecided design question — build them with a placeholder that's easy to swap.
+Follows the prototype plan in [DESIGN.md](DESIGN.md). Items marked **⚠ open** depend on an undecided design question — they're built with a placeholder (see "Prototype placeholders" in DESIGN.md) that's easy to swap.
 
 ## Phase 0 — Foundation
 
@@ -9,104 +9,105 @@ Follows the prototype plan in [DESIGN.md](DESIGN.md). Items marked **⚠ open** 
 - [x] Terrain types: plains, hills, woods, mountains
 - [x] Hex map: placed tiles, map edge, adjacency placement rule
 - [x] Placeholder rendering: fog, playable hexes, home castle
-- [ ] Camera: pan and zoom
-- [ ] Hover highlight on hexes (valid / invalid placement)
-- [ ] Central balance data (one resource/file for costs, support, money, unit stats) so tuning doesn't mean editing code
+- [x] Camera: pan and zoom
+- [x] Hover highlight on hexes (valid / invalid placement)
+- [x] Central balance data (`scripts/data/balance.gd`)
 
-## Phase 1 — Map + cards (no combat)
-
-Goal: does placing land and seating lords feel good?
+## Phase 1 — Map + cards
 
 ### Tiles & ownership
-- [ ] Tile data: terrain, owner (none / player / lord), castle flag
-- [ ] Three tile states: unexplored, unowned (incl. fallow), owned
-- [ ] Player ownership cap, enforced when claiming land — ⚠ open: fixed or growing
-- [ ] Per-terrain troop support and money yield (placeholder numbers)
-- [ ] Ownership display on the map (border/tint per owner)
+- [x] Tile data: terrain, owner (none / player / lord), castle
+- [x] Three tile states: unexplored, unowned (incl. fallow), owned
+- [x] Player ownership cap — ⚠ open: placeholder grows with extra castles
+- [x] Per-terrain troop support and money yield
+- [x] Ownership display on the map (border per owner)
+- [x] Claim / release / grant-to-lord actions
 
 ### Deck & hand
-- [ ] Card data: land cards (terrain), character cards
-- [ ] Fixed deck definition + shuffle
-- [ ] Draw at start of each build phase — ⚠ open: draws per phase, hand limit
-- [ ] Hand UI: show cards, select one, cancel selection
-- [ ] Play land card: place tile on a valid hex, discard card
-- [ ] Play character as **lord** on explored land: create lord, assign land, create lord castle
-- [ ] Play character as **retainer** on an existing lord — ⚠ open: retainer effects (start with one simple stat bonus)
-- [ ] Lord claiming unowned/fallow land — ⚠ open: allowed or not
+- [x] Card data: land cards (terrain), character cards
+- [x] Fixed deck definition + shuffle
+- [x] Draw each build phase — ⚠ open: placeholder 5 start / 3 per phase / limit 8
+- [x] Hand UI: select (click or 1-9), cancel (Esc / right-click)
+- [x] Play land card on a valid hex
+- [x] Play character as **lord**: create lord, assign land, create lord castle
+- [x] Play character as **retainer** — ⚠ open: placeholder trait set
+- [x] Lord on fallow land — ⚠ open: placeholder allows it
 
 ### Economy & castles
-- [ ] Money: collect from owned tiles each build phase
-- [ ] Troop support totals: player and per lord
-- [ ] Build an additional player castle (cost)
-- [ ] Upgrade a castle (cost, effect TBD)
-- [ ] Equip soldiers (light / heavy / knight) at a player castle, within support cap
-- [ ] Split player soldiers between castles
-- [ ] Lord troop raising — ⚠ open: how lords equip troops, tribute
+- [x] Money from owned tiles each build phase
+- [x] Troop support totals: player and per lord
+- [x] Build an additional player castle
+- [x] Upgrade a castle (+HP, +support, +arrow damage)
+- [x] Equip soldiers at a player castle, within support cap
+- [x] Split player soldiers between castles (select, right-click a castle)
+- [x] Lord troop raising — ⚠ open: placeholder auto-recruit from lord's own gold
 
 ### HUD
-- [ ] Money, player support used/available, owned tiles vs cap
-- [ ] Lord inspector: their land, support, troops, retainers
-- [ ] Deck / discard counts
+- [x] Status bar: phase/timer, gold, land vs cap, troops vs support, deck/discard
+- [x] Inspector: tile, castle, lord, selected troops
+- [x] Transient messages
 
 ## Phase 2 — Combat sandbox
 
-Goal: tune fights on fixed test layouts, independent of cards.
-
 ### Movement
-- [ ] Navigation mesh built from placed passable tiles; mountains cut out
-- [ ] Rebuild nav when tiles change
-- [ ] Unexplored fog for movement — ⚠ open: open ground or not
-- [ ] Unit scene: sprite, side, type, HP, attack, `NavigationAgent2D` with avoidance
+- [x] Routing around mountains (AStar2D over hexes; replaces the nav-mesh plan — see DESIGN.md Tech)
+- [x] Routing updates when tiles change
+- [x] Fog movement — ⚠ open: placeholder treats fog as open ground
+- [x] Unit: side, type, HP, attack, separation between units
 
 ### Enemies
-- [ ] Spawn at map edge from a given cardinal direction
-- [ ] Move toward nearest castle
-- [ ] Spotting: enemy becomes visible on entering a placed, visible tile
-- [ ] Attack castles on arrival; castle HP
+- [x] Spawn at map edge by cardinal direction
+- [x] Move toward nearest (reachable) castle
+- [x] Spotting on placed tiles (+ revealed while attacking)
+- [x] Attack castles; castle HP
 
 ### Friendly response
-- [ ] Soldiers idle at their castle
-- [ ] Player troops respond to spotted enemies anywhere — ⚠ open: response radius
-- [ ] Vassal troops respond only inside their lord's territory
-- [ ] Return to castle when no targets remain
+- [x] Soldiers idle at their castle
+- [x] Player troops respond near their castle — ⚠ open: placeholder radius 4
+- [x] Vassal troops respond only on their lord's land
+- [x] Return to castle when no targets remain
 
 ### Fighting
-- [ ] Targeting: nearest enemy reachable without pathing through another soldier (shape-cast approximation)
-- [ ] Sticky targets: switch only if path cut off or target dies
-- [ ] Successive attacks with attack cooldown
-- [ ] Counter triangle: knight > light > heavy > knight
-- [ ] Terrain bonus from hex the unit stands on; defender's hex wins splits — ⚠ open: definition of "defender"
-- [ ] Knight base-attack edge
-- [ ] Death and cleanup
+- [x] Targeting: nearest enemy not blocked by another soldier
+- [x] Sticky targets: switch only if path cut off or target dies
+- [x] Successive attacks with cooldown
+- [x] Counter triangle
+- [x] Terrain bonus; friendly side's hex wins splits — ⚠ open: definition of "defender"
+- [x] Knight base-attack edge
+- [x] Death and cleanup
+- [x] Castles shoot (placeholder — not in the design)
 
 ### Castle loss
-- [ ] Lord castle falls → lord dies, their land goes fallow, their troops removed
-- [ ] Home castle falls → game over
+- [x] Lord castle falls → lord dies, land goes fallow, their troops removed
+- [x] Player castle falls → its troops fall back to the home castle
+- [x] Home castle falls → game over
 
-### Sandbox tooling
-- [ ] Debug scene with preset layouts and a spawn panel (type, count, direction)
-- [ ] Time scale control
-- [ ] Debug overlay: targets, paths, terrain bonus in effect
+### Sandbox tooling (F1 debug panel, in the main scene rather than a separate one)
+- [x] Preset test layout
+- [x] Spawn panel (type × direction)
+- [x] Time scale control
+- [x] Debug overlay: target lines
+- [x] Headless test suite, 12-wave bot soak test, screenshot script
 
 ## Phase 3 — Full loop
 
-- [ ] Game state machine: build phase → wave → build phase …
-- [ ] Build timer, skippable, never extendable
-- [ ] Wave definitions for waves 1–12 (amounts per direction)
-- [ ] Win on surviving wave 12; lose screen; restart
-- [ ] Between-wave troop recovery — ⚠ open: heal/refill or permanent losses
-- [ ] Knight recovery limiter — ⚠ open: training time, per-castle limit, or escalating cost
+- [x] Game state machine: build → wave → build …
+- [x] Build timer, skippable (Space), never extendable
+- [x] Waves 1–12, rolled at wave start (no telegraphing)
+- [x] Win on clearing wave 12; defeat screen; restart
+- [x] Between-wave recovery — ⚠ open: placeholder full heal, permanent deaths
+- [x] Knight recovery limiter — ⚠ open: placeholder 2-phase training
 
 ### Player command
-- [ ] Select own troops (click / drag box)
-- [ ] Direct to a point; targets measured "closest" from that point
-- [ ] Take command of vassal troops for a limited time — ⚠ open: how the limit works
-- [ ] UI for command time remaining
+- [x] Select troops (click / drag box)
+- [x] Direct to a point; "closest" measured from that point
+- [x] Command vassal troops for a limited time — ⚠ open: placeholder 12s per lord per wave
+- [x] Command time shown in the inspector
 
-## Phase 4 — Polish (later)
+## Phase 4 — Polish (not started)
 
 - [ ] Real art for tiles, units, castles
 - [ ] Sound
 - [ ] Card art and readable card layout
 - [ ] Deck-changing rules between waves
-- [ ] Balance pass with playtests
+- [ ] Balance pass with playtests (bot currently reaches waves 6–10)
