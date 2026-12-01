@@ -41,6 +41,8 @@ var _path_goal := Vector2.INF
 var _repath_timer := 0.0
 var _strict_timer := 0.0
 var _reveal_timer := 0.0
+var _flash := 0.0
+var _facing := Vector2.RIGHT
 
 
 func setup(g: Game, s: int, t: int, unit_owner: int, castle: Castle, col: Color) -> void:
@@ -99,6 +101,7 @@ func take_damage(amount: float, attacker: Unit) -> void:
 	if not alive:
 		return
 	hp -= amount
+	_flash = 0.12
 	queue_redraw()
 	if hp <= 0.0:
 		die()
@@ -112,6 +115,9 @@ func die() -> void:
 	if not alive:
 		return
 	alive = false
+	if visible:
+		game.spawn_fx(Fx.Kind.PUFF, position, color)
+		game.sfx.play("death", position)
 	game.on_unit_died(self)
 	queue_free()
 
@@ -123,6 +129,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_attack_timer = maxf(0.0, _attack_timer - delta)
 	_retarget_timer -= delta
+	_flash -= delta
 	if side == Side.ENEMY:
 		_think_enemy()
 	else:
@@ -202,10 +209,22 @@ func _pick_target(candidates: Array, ref: Vector2) -> Node2D:
 	if candidates.is_empty():
 		return null
 	candidates.sort_custom(func(a, b): return a.position.distance_squared_to(ref) < b.position.distance_squared_to(ref))
+	var reachable: Array = []
 	for c in candidates:
+		if _reachable(c):
+			reachable.append(c)
+	if reachable.is_empty():
+		return null
+	for c in reachable:
 		if not _blocked(c):
 			return c
-	return candidates[0]
+	return reachable[0]
+
+
+## Can we walk to `other` at all (mountains permitting)?
+func _reachable(other: Node2D) -> bool:
+	var map := game.hex_map
+	return map.segment_passable(position, other.position) or not map.find_path(position, other.position).is_empty()
 
 
 ## True if another soldier stands on the straight line between us and `other`.
@@ -246,6 +265,10 @@ func _act(delta: float) -> void:
 func _strike() -> void:
 	_attack_timer = cooldown
 	_reveal_timer = 2.0
+	_facing = (target.position - position).normalized()
+	if visible or target.visible:
+		game.spawn_fx(Fx.Kind.SPARK, position.lerp(target.position, 0.6), Color.WHITE)
+		game.sfx.play("hit" if target is Unit else "castle_hit", position)
 	if target is Unit:
 		var t := target as Unit
 		t.take_damage(Combat.damage(self, t, game.hex_map), self)
@@ -284,7 +307,8 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 	if dist < 0.01:
 		return
 	var step := minf(speed * delta, dist)
-	var new_pos := position + dir / dist * step
+	_facing = dir / dist
+	var new_pos := position + _facing * step
 	if map.is_passable_at(new_pos):
 		position = new_pos
 	else:
@@ -312,11 +336,41 @@ func _separate() -> void:
 
 func _draw() -> void:
 	var r := Balance.UNIT_RADIUS
+	var ink := Color(0, 0, 0, 0.75)
+	var body := color.lerp(Color.WHITE, 0.7) if _flash > 0.0 else color
+	var steel := Color("d8dde3")
+	var f := _facing
+	# Ground shadow.
+	draw_circle(Vector2(1.5, 2.5), r * 0.9, Color(0, 0, 0, 0.25))
 	if selected:
-		draw_arc(Vector2.ZERO, r + 3.0, 0.0, TAU, 20, Color.WHITE, 2.0)
-	draw_circle(Vector2.ZERO, r, color)
-	draw_arc(Vector2.ZERO, r, 0.0, TAU, 20, Color(0, 0, 0, 0.7), 1.5)
-	draw_string(ThemeDB.fallback_font, Vector2(-r, 4.0), letter, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 11, Color.BLACK)
+		draw_arc(Vector2.ZERO, r + 4.0, 0.0, TAU, 20, Color.WHITE, 2.0)
+	match type:
+		Balance.UnitType.LIGHT:
+			# Spearman: small round body, long spear held forward.
+			draw_line(-f * r * 0.6, f * r * 1.9, Color("7a5230"), 1.5)
+			draw_colored_polygon(PackedVector2Array([
+				f * r * 2.3, f * r * 1.7 + f.orthogonal() * 2.0, f * r * 1.7 - f.orthogonal() * 2.0]), steel)
+			draw_circle(Vector2.ZERO, r * 0.75, body)
+			draw_arc(Vector2.ZERO, r * 0.75, 0.0, TAU, 16, ink, 1.5)
+		Balance.UnitType.HEAVY:
+			# Shieldbearer: big kite shield, short sword.
+			draw_line(f.orthogonal() * r * 0.6, f.orthogonal() * r * 0.6 + f * r * 1.3, steel, 2.0)
+			var shield := PackedVector2Array([
+				Vector2(-r, -r * 0.85), Vector2(r, -r * 0.85), Vector2(r, r * 0.25),
+				Vector2(0, r * 1.15), Vector2(-r, r * 0.25)])
+			draw_colored_polygon(shield, body)
+			shield.append(shield[0])
+			draw_polyline(shield, ink, 1.5)
+			draw_line(Vector2(0, -r * 0.6), Vector2(0, r * 0.7), body.darkened(0.35), 2.0)
+		Balance.UnitType.KNIGHT:
+			# Knight: large mount, lance couched forward, plume.
+			draw_line(-f * r * 0.4, f * r * 2.6, Color("c9a86a"), 2.0)
+			draw_circle(f * r * 2.6, 1.6, steel)
+			draw_circle(Vector2.ZERO, r * 1.05, body)
+			draw_arc(Vector2.ZERO, r * 1.05, 0.0, TAU, 20, ink, 1.5)
+			draw_arc(Vector2.ZERO, r * 0.6, 0.0, TAU, 16, body.darkened(0.3), 1.5)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(-2, -r * 0.9), Vector2(2, -r * 0.9), Vector2(5, -r * 1.7)]), Color("f2d36b"))
 	if hp < max_hp:
 		draw_rect(Rect2(-r, -r - 6.0, r * 2.0, 3.0), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(-r, -r - 6.0, r * 2.0 * hp / max_hp, 3.0), Color("6fd86f"))

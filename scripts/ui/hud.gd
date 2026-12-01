@@ -12,7 +12,7 @@ Click your castle to recruit troops or upgrade it.
 Drag to select troops. During a wave, right-click to direct them.
 Right-click one of your castles to station your troops there.
 X cancels orders. Space starts the wave. Esc clears selection.
-WASD / middle-drag to pan, mouse wheel to zoom. F1 for debug tools."""
+WASD / middle-drag to pan, mouse wheel to zoom. M mutes sound. F1 for debug tools."""
 
 var game: Game
 
@@ -99,18 +99,10 @@ func show_end(won: bool) -> void:
 func _refresh_hand() -> void:
 	_clear(_hand_box)
 	for i in game.deck.hand.size():
-		var card: Card = game.deck.hand[i]
-		var b := _button("[%d] %s\n%s" % [i + 1, card.title(), card.description()], game.select_card.bind(i))
-		b.toggle_mode = true
-		b.set_pressed_no_signal(i == game.selected_card)
-		b.custom_minimum_size = Vector2(150, 86)
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.disabled = game.phase != Game.Phase.BUILD
-		if card.kind == Card.Kind.LAND:
-			b.self_modulate = (Terrain.COLORS[card.terrain] as Color).lightened(0.35)
-		else:
-			b.self_modulate = Color("e8d9b0")
-		_hand_box.add_child(b)
+		var view := CardView.new()
+		view.setup(game.deck.hand[i], i + 1, i == game.selected_card, game.phase == Game.Phase.BUILD)
+		view.pressed.connect(game.select_card.bind(i))
+		_hand_box.add_child(view)
 
 
 # --- Inspector ---------------------------------------------------------------
@@ -262,7 +254,7 @@ func _build() -> void:
 
 	# Hand
 	var hand_panel := _panel()
-	_anchor(hand_panel, 0, 1, 1, 1, 10, -106, -10, -10)
+	_anchor(hand_panel, 0, 1, 0, 1, 10, -178, 10, -10)
 	add_child(hand_panel)
 	_hand_box = HBoxContainer.new()
 	hand_panel.add_child(_hand_box)

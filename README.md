@@ -1,4 +1,4 @@
-﻿# Suzerain
+# Suzerain
 
 A tower defense game built on feudal politics: explore the fog with land cards, seat vassal lords, and survive 12 waves. Design: [docs/DESIGN.md](docs/DESIGN.md) · Progress: [docs/CHECKLIST.md](docs/CHECKLIST.md)
 
@@ -19,6 +19,7 @@ Open the folder in Godot 4.7 and press F5.
 | `X` | Cancel orders for selected troops |
 | Space | Start the wave early |
 | WASD / arrows / middle-drag, wheel | Pan, zoom |
+| M | Mute / unmute sound |
 | F1 | Debug panel: spawn enemies, time scale, target lines, test layout, gold |
 
 ## Tests
@@ -31,4 +32,4 @@ godot --headless --path . --fixed-fps 60 --script res://tests/soak.gd
 godot --path . --script res://tests/screenshot.gd -- shot.png
 ```
 
-`run_tests.gd` exits non-zero on failure. `soak.gd` has a naive bot play all 12 waves and prints a line per wave.
+`run_tests.gd` exits non-zero on failure. `soak.gd` has a bot play all 12 waves and prints a line per wave. By default it's a naive bot that plays cards anywhere; set the environment variable `SOAK_BOT=smart` for a bot with a sensible strategy (compact growth, mountains as outer walls, lords as buffers, extra castles, counter mix).

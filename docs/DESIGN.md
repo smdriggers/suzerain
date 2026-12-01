@@ -49,7 +49,8 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - Each tile supports some number of troops and may produce money **for its owner**. Different terrain gives different amounts.
 - **Player money** is spent on equipping soldiers and building/upgrading castles.
 - **Open:** Is the ownership cap fixed or does it grow (e.g. from castles/upgrades)?
-- **Open:** How lords equip their troops, and whether they pay the player anything (tribute).
+- **Decided:** Most vassals drift toward a troop mix of **1 knight : 2 heavies : 4 lights**. (Stored per lord, so individual lords can differ later.)
+- **Open:** How lords pay for their troops, and whether they pay the player anything (tribute).
 
 ## Castles & troops
 
@@ -110,8 +111,8 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Question | Placeholder in the prototype |
 |---|---|
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
-| Ownership cap growth | Base 7 tiles, +3 per extra player castle. |
-| Lord troops | Lords collect their land's gold and auto-recruit (Light, Heavy, Light, Heavy, Knight, repeat) up to their support cap. No tribute. |
+| Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
+| Lord troops | Lords collect their land's gold and auto-recruit up to their support cap, always buying the type they're most short of against the 1:2:4 mix. If that type won't fit their remaining support they take the next-most-needed; if they can't afford it they save. No tribute. |
 | Retainer effects | Five traits — Marshal (+3 support), Castellan (+100 castle HP), Champion (+20% attack), Herald (+8s command time), Steward (+4 gold/phase). A lord's own trait applies too. |
 | Knight recovery | Knights take 2 build phases to train. |
 | Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |

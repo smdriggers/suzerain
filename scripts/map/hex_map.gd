@@ -172,9 +172,14 @@ func _draw() -> void:
 		elif HexCoord.distance(HOME, hex) == map_radius:
 			color = EDGE_FOG_COLOR
 		draw_colored_polygon(_shifted(outline, center), color)
+		if is_placed(hex):
+			# Soft bevel: lighter inner rim.
+			draw_polyline(_closed(HexCoord.corners(hex_size - 1.5), center), color.lightened(0.12), 2.0)
+		else:
+			_draw_fog_texture(hex, center)
 		draw_polyline(_closed(outline, center), Color(0, 0, 0, 0.35), 1.0)
 		if is_placed(hex):
-			_draw_glyph(tiles[hex], center)
+			Terrain.draw_art(self, tiles[hex], center, hex_size / 40.0, hash(hex))
 			var tile_owner := owner_of(hex)
 			if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
 				draw_polyline(_closed(inner, center), owner_colors[tile_owner], 3.0)
@@ -184,18 +189,13 @@ func _draw() -> void:
 		draw_polyline(_closed(HexCoord.corners(hex_size + 2.0), hex_center(selected_hex)), Color.WHITE, 3.0)
 
 
-func _draw_glyph(terrain: int, c: Vector2) -> void:
-	var ink := Color(0, 0, 0, 0.25)
-	match terrain:
-		Terrain.Type.MOUNTAINS:
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-16, 10), c + Vector2(-2, -14), c + Vector2(12, 10)]), Color(0, 0, 0, 0.2))
-			draw_colored_polygon(PackedVector2Array([c + Vector2(2, 10), c + Vector2(12, -6), c + Vector2(22, 10)]), Color(0, 0, 0, 0.15))
-		Terrain.Type.WOODS:
-			for p in [Vector2(-12, 6), Vector2(10, 8), Vector2(-2, -12), Vector2(14, -8)]:
-				draw_circle(c + p, 6.0, ink)
-		Terrain.Type.HILLS:
-			draw_arc(c + Vector2(-8, 8), 10.0, PI, TAU, 10, ink, 2.0)
-			draw_arc(c + Vector2(10, -4), 9.0, PI, TAU, 10, ink, 2.0)
+## Faint wisps so fog reads as cloud rather than a flat void.
+func _draw_fog_texture(hex: Vector2i, c: Vector2) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(hex) + 7
+	for i in 3:
+		var p := c + Vector2(rng.randf_range(-18, 18), rng.randf_range(-16, 16))
+		draw_arc(p, rng.randf_range(5, 10), PI, TAU, 8, Color(1, 1, 1, 0.035), 3.0)
 
 
 func _shifted(points: PackedVector2Array, offset: Vector2) -> PackedVector2Array:
