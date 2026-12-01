@@ -112,6 +112,8 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 
 ## Prototype plan
 
+Task-level breakdown: [CHECKLIST.md](CHECKLIST.md).
+
 1. **Map + cards** — hex grid, fog, deck/hand, tile placement, lords and ownership, troop/money readout. No combat. Goal: does placement feel good?
 2. **Combat sandbox** — spawns, nearest-castle pathing, targeting rule, counters, terrain. Tune on fixed layouts.
 3. **Join them** — wave timer, 12-wave win, command takeover, retainers.
