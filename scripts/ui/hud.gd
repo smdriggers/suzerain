@@ -4,12 +4,18 @@ extends CanvasLayer
 
 const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it.
 Land: any open hex touching known land.
-Character: an unowned tile seats a new lord; a lord's tile adds a retainer.
+Character (costs gold): an unowned tile seats a new lord; a lord's tile adds a
+retainer, who fights as a champion (lose the champion, lose the trait).
+Events: play when you like. Calamities strike the moment they're drawn.
+Improvements: play on an owned tile; its owner pays.
+Select a card and press Delete to discard it for a new one (costs gold).
 
-Click a tile to inspect it, claim it, or grant it to a neighbouring lord.
-Click your castle to recruit troops or upgrade it.
+Troops come from land: every owned tile trains its own lights, heavies and
+knights each build phase, up to its quota. Click a tile to see its quota,
+claim it, or grant it to a neighbouring lord. Click your castle to upgrade it.
 
-Drag to select troops. During a wave, right-click to direct them.
+Drag to select troops. In the build phase, right-click to post them somewhere;
+during a wave, right-click to direct them. Enemies wreck improvements they pass.
 Right-click one of your castles to station your troops there.
 X cancels orders. Space starts the wave. Esc clears selection.
 WASD / middle-drag to pan, mouse wheel to zoom. M mutes sound. F1 for debug tools."""
@@ -70,10 +76,11 @@ func refresh_bar() -> void:
 			phase_text = "VICTORY"
 		Game.Phase.LOST:
 			phase_text = "DEFEAT"
-	_status.text = "   %s      Gold %d (+%d)      Land %d/%d      Troops %d/%d      Deck %d · Discard %d" % [
+	var troops := g.troop_totals(HexMap.PLAYER)
+	_status.text = "   %s      Gold %d (+%d)      Land %d/%d      Troops %d (quota %d)      Hand %d/%d · Deck %d · Discard %d" % [
 		phase_text, g.money, g.income(HexMap.PLAYER),
 		g.player_tile_count(), g.player_tile_cap(),
-		g.support_used(HexMap.PLAYER), g.support_cap(HexMap.PLAYER),
+		troops.x, troops.y, g.deck.hand.size(), g.hand_limit(),
 		g.deck.draw_pile.size(), g.deck.discard_pile.size(),
 	]
 	_start_button.visible = g.phase == Game.Phase.BUILD
@@ -112,6 +119,8 @@ func _refresh_inspector() -> void:
 	var g := game
 	if not g.selected_units.is_empty():
 		_inspect_units()
+	elif g.selected_card >= 0 and g.selected_card < g.deck.hand.size():
+		_inspect_card(g.deck.hand[g.selected_card])
 	elif g.has_selected_hex:
 		_inspect_hex(g.selected_hex)
 	else:
@@ -135,10 +144,19 @@ func _inspect_units() -> void:
 		if lord != null:
 			lines.append("%s's troops: %.0fs of command left" % [lord.lord_name, lord.command_time_left])
 	lines.append("")
-	lines.append("Right-click ground during a wave to direct them.")
+	lines.append("Build phase: right-click ground to post them there (vassals only on their lord's land). X sends them home.")
+	lines.append("During a wave: right-click ground to direct them.")
 	lines.append("Right-click one of your castles to station your troops there.")
 	_inspector_body.text = "\n".join(lines)
 	_add_action("Cancel orders  [X]", g.clear_selected_orders, true)
+
+
+func _inspect_card(card: Card) -> void:
+	var g := game
+	_inspector_title.text = card.title()
+	_inspector_body.text = card.description() + "\n\nClick a highlighted hex to play it."
+	_add_action("Discard and draw a new card (%dg)  [Del]" % Balance.DISCARD_COST,
+		func(): g.discard_card(g.selected_card), g.can_discard())
 
 
 func _inspect_hex(hex: Vector2i) -> void:
@@ -148,43 +166,73 @@ func _inspect_hex(hex: Vector2i) -> void:
 	var castle := g.castle_at(hex)
 	_inspector_title.text = Terrain.NAMES[terrain] + (" — Castle" if castle != null else "")
 	var lines: Array[String] = [
-		"Supports %d troops, yields %d gold" % [Balance.TERRAIN_SUPPORT[terrain], Balance.TERRAIN_MONEY[terrain]],
+		"Yields %d gold" % g.tile_gold(hex),
 		"Owner: %s" % g.owner_name(tile_owner),
+		"",
 	]
+	if g.improvements.has(hex):
+		var imp: Dictionary = Balance.IMPROVEMENTS[g.improvements[hex]]
+		lines.insert(0, "%s: %s" % [imp["name"], imp["text"]])
+	lines.append_array(_quota_lines(hex))
 	if castle != null:
 		lines.append("")
 		lines.append("Castle HP %d/%d · Level %d" % [castle.hp, castle.max_hp, castle.level])
 		lines.append("Garrison: " + _unit_counts(g.units_at(castle)))
-		for entry in castle.training:
-			lines.append("Training: %s (%d phase(s) left)" % [Balance.UNITS[entry["type"]]["name"], entry["phases_left"]])
 	if tile_owner > 0 and g.lords.has(tile_owner):
 		var lord: Lord = g.lords[tile_owner]
+		var troops := g.troop_totals(lord.id)
 		lines.append("")
 		lines.append("Lord %s (%s)" % [lord.lord_name, lord.trait_id.capitalize()])
-		lines.append("Gold %d · Troops %d/%d · Land %d" % [
-			lord.gold, g.support_used(lord.id), g.support_cap(lord.id), g.hex_map.tiles_owned_by(lord.id).size()])
+		lines.append("Gold %d · Troops %d (quota %d) · Land %d" % [
+			lord.gold, troops.x, troops.y, g.hex_map.tiles_owned_by(lord.id).size()])
 		var names: Array[String] = []
 		for r in lord.retainers:
 			names.append("%s (%s)" % [r.character_name, r.trait_id.capitalize()])
-		lines.append("Retainers: " + (", ".join(names) if not names.is_empty() else "none"))
+		lines.append("Champions: " + (", ".join(names) if not names.is_empty() else "none"))
+		if lord.count_trait("steward") > 0:
+			lines.append("Pays you %d gold per phase" % (Balance.STEWARD_PAYS_YOU * lord.count_trait("steward")))
 		lines.append("Your command time per wave: %.0fs" % lord.command_duration())
+		if lord.defiant:
+			lines.append("DEFIANT: ignores your summons next wave")
 	_inspector_body.text = "\n".join(lines)
 
 	if tile_owner == HexMap.NO_OWNER:
-		_add_action("Claim for yourself", g.claim.bind(hex), g.can_claim(hex))
+		_add_action("Claim for yourself (%dg)" % Balance.CLAIM_COST, g.claim.bind(hex), g.can_claim(hex))
 		for lord in g.grantable_lords(hex):
-			_add_action("Grant to %s" % lord.lord_name, g.grant.bind(hex, lord), g.phase == Game.Phase.BUILD)
+			_add_action("Grant to %s (%dg)" % [lord.lord_name, Balance.GRANT_COST], g.grant.bind(hex, lord), g.can_grant(hex, lord))
 	elif tile_owner == HexMap.PLAYER:
 		if castle == null:
 			_add_action("Build castle (%dg)" % Balance.CASTLE_BUILD_COST, g.build_castle.bind(hex), g.can_build_castle(hex))
-			_add_action("Release land", g.release.bind(hex), g.can_release(hex))
+			var release_text := "Release land" + (" (%dg)" % Balance.RELEASE_COST if Balance.RELEASE_COST > 0 else "")
+			_add_action(release_text, g.release.bind(hex), g.can_release(hex))
 		else:
 			_add_action("Upgrade castle (%dg)" % Balance.CASTLE_UPGRADE_COST, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
-			for t in [Balance.UnitType.LIGHT, Balance.UnitType.HEAVY, Balance.UnitType.KNIGHT]:
-				var stats: Dictionary = Balance.UNITS[t]
-				var train := "" if stats["train_phases"] == 0 else ", %d phases" % stats["train_phases"]
-				_add_action("Recruit %s (%dg, %d support%s)" % [stats["name"], stats["cost"], stats["support"], train],
-					g.recruit.bind(castle, t), g.can_recruit(castle, t))
+
+
+## Per type: troops this tile has raised for its owner / quota, and turns to the next one.
+func _quota_lines(hex: Vector2i) -> Array[String]:
+	var g := game
+	var quota := g.tile_quota(hex)
+	var owned := g.hex_map.owner_of(hex) != HexMap.NO_OWNER
+	var have := g.tile_troops(hex) if owned else {}
+	var progress := g.tile_progress(hex) if owned else {}
+	var out: Array[String] = ["Raises troops (quota):" if owned else "Would raise (quota):"]
+	for t in [Balance.UnitType.LIGHT, Balance.UnitType.HEAVY, Balance.UnitType.KNIGHT]:
+		var stats: Dictionary = Balance.UNITS[t]
+		if quota[t] <= 0:
+			continue
+		var every := "every turn" if stats["train_turns"] == 1 else "every %d turns" % stats["train_turns"]
+		if not owned:
+			out.append("  %s ×%d, one %s" % [stats["name"], quota[t], every])
+			continue
+		var status := "full"
+		if have[t] < quota[t]:
+			var left := ceili(stats["train_turns"] - progress[t] - 0.0001)
+			status = "next in %d turn%s" % [maxi(1, left), "" if maxi(1, left) == 1 else "s"]
+		out.append("  %s %d/%d (%s)" % [stats["name"], have[t], quota[t], status])
+	if out.size() == 1:
+		out.append("  none")
+	return out
 
 
 func _unit_counts(list: Array) -> String:

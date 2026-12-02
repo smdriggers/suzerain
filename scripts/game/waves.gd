@@ -6,9 +6,15 @@ const DIRECTIONS := {"N": -90.0, "E": 0.0, "S": 90.0, "W": 180.0}
 const SECTOR_HALF_ANGLE := 35.0
 
 
+## Enemies in wave w: 2 + 2w + WAVE_GROWTH × w², rounded down. Small early waves while
+## land is still raising an army, then steep growth.
+static func size(wave: int) -> int:
+	return 2 + 2 * wave + int(Balance.WAVE_GROWTH * wave * wave)
+
+
 ## direction name -> Array of unit types.
 static func composition(wave: int) -> Dictionary:
-	var total := 2 + 2 * wave + int(wave * wave / 24.0)
+	var total := Waves.size(wave)
 	var dir_count := clampi(1 + int(wave / 4.0), 1, 4)
 	var dirs: Array = DIRECTIONS.keys()
 	dirs.shuffle()

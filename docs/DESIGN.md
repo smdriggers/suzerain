@@ -36,21 +36,25 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 ## Cards
 
 - **Decided:** Fixed deck for the prototype. Deck-changing rules come later.
+- **Decided:** In the build phase you can discard a card from your hand for gold and draw a replacement.
+- **Event cards** are held in your hand and played when you choose. **Calamity cards** resolve the moment they're drawn and are announced with their effect; they never take a hand slot and never appear in the opening hand.
+- **Improvement cards** build an improvement on an owned tile (see Terrain).
 - **Land cards** — place a tile of a given terrain (see Terrain).
 - **Character cards**, two uses:
   - **Lord** — play on explored land; the character becomes a lord who owns it and gets a castle.
-  - **Retainer** — play on an existing lord; enters their service and strengthens them in some way.
+  - **Retainer** — play on an existing lord; enters their service, gives the lord their trait, and **takes the field as a champion** with the lord's troops. If the champion dies, the lord loses that trait.
 - **Open:** Cards drawn per build phase; hand limit.
 - **Open:** Specific retainer effects. (Ideas: +troop support, +money, castle defense, unit-type bonus, longer player command duration.)
 
 ## Ownership & economy
 
 - **Decided:** The player can directly own only a limited number of tiles. That cap is the reason lords exist.
-- Each tile supports some number of troops and may produce money **for its owner**. Different terrain gives different amounts.
-- **Player money** is spent on equipping soldiers and building/upgrading castles.
+- Each tile produces gold **for its owner**; terrain sets how much.
+- **Decided:** Troops come from land, not gold. Each owned tile has a quota per unit type and one training timer per type: a light every turn, a heavy every 2 turns, a knight every 3 (a turn is one build phase). Timers start at a random point, idle at quota, and restart on losses. Lights get more than one slot per tile. Lords raise troops from their land the same way.
+- **Decided:** Gold pays for settling lords, Claim, Grant, cards, castles and upgrades, church tithes and calamities. Land cards are free.
+- **Decided:** Lords pay no yearly tribute — only one-off aids (event cards) and tithes. Their own gold pays for improvements on their land.
 - **Open:** Is the ownership cap fixed or does it grow (e.g. from castles/upgrades)?
-- **Decided:** Most vassals drift toward a troop mix of **1 knight : 2 heavies : 4 lights**. (Stored per lord, so individual lords can differ later.)
-- **Open:** How lords pay for their troops, and whether they pay the player anything (tribute).
+- **Open:** All gold costs, where new troops appear, whether timers carry over when land changes hands.
 
 ## Castles & troops
 
@@ -71,6 +75,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 ## Player command
 
 - **Decided:** The player can directly command their own troops.
+- **Decided:** Troops can be moved during the build phase. Placeholder: right-click posts selected troops at a spot; they wait there and respond to enemies around it (your troops within the response radius of the post). Vassal troops can only be posted on their lord's land. Posts last until you station the troops at a castle or press X.
 - **Decided:** The player can take command of vassal troops and give them targets, but only for a limited time.
 - **Decided:** When directed, selected troops measure "closest target" from the point they were directed at.
 - **Open:** How the time limit works — per wave, cooldown, resource.
@@ -87,22 +92,25 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 
 | Type | Beats | Cost | Terrain bonus | Notes |
 |---|---|---|---|---|
-| Knight | Light | Highest | Plains | Highest base attack. Meant to dominate, but expensive and slow to recover once they start dying. |
-| Heavy | Knight | Medium | Hills | |
-| Light | Heavy | Lowest | Woods | |
+| Knight | Light | — | Plains | 4× a light's damage. Rare: small quota, 1 per 3 turns. |
+| Heavy | Knight | — | Hills | 1 per 2 turns. |
+| Light | Heavy | — | Woods | 1 per turn; more than one slot per tile. |
 
-- **Open:** The mechanic behind knights being "slow to recover" — multi-wave training time, per-castle knight limit, or escalating replacement cost.
+- **Decided:** Knights are rare and hit four times as hard as a light. That answers "slow to recover": small quotas and the slowest timer.
+- **Open:** Knight HP, attack and cooldown. At 4× damage the heavy's counter may no longer hold.
 
 ## Terrain
 
-| Terrain | Passable | Unit bonus | Troop support | Money |
+| Terrain | Passable | Unit bonus | Troop quota (L/H/K) | Money |
 |---|---|---|---|---|
-| Plains | Yes | Knight | ? | ? |
-| Hills | Yes | Heavy | ? | ? |
-| Woods | Yes | Light | ? | ? |
-| Mountains | No | — | ? | ? |
+| Plains | Yes | Knight | 8 / 4 / 2 | ? |
+| Hills | Yes | Heavy | 4 / 4 / 1 | ? |
+| Woods | Yes | Light | 8 / 2 / 1 | ? |
+| Mountains | No | — | none | ? |
 
-- **Open:** All support/money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
+- **Decided:** the default troop quotas above. **Open:** money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
+- **Decided:** Terrain matters more: a bigger favoured-unit bonus (+50%), movement speed by terrain (plains fast, woods and hills slow), and wider gold differences. Numbers are placeholders.
+- **Decided:** Improvements: church, intensive agriculture, smithy, armorer, mine (hills/mountains), lumber camp (woods), and the **reliquary** — the tile yields no gold and raises no troops, forever, but while you own it your hand holds one more card. Built by playing an improvement card on an owned tile; the owner pays.
 
 ## Prototype placeholders (not yet design decisions)
 
@@ -112,19 +120,32 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 |---|---|
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
 | Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
-| Lord troops | Lords collect their land's gold and auto-recruit up to their support cap, always buying the type they're most short of against the 1:2:4 mix. If that type won't fit their remaining support they take the next-most-needed; if they can't afford it they save. No tribute. |
-| Retainer effects | Five traits — Marshal (+3 support), Castellan (+100 castle HP), Champion (+20% attack), Herald (+8s command time), Steward (+4 gold/phase). A lord's own trait applies too. |
-| Knight recovery | Knights take 2 build phases to train. |
+| Castle upgrade quota | Each castle level above 1 adds 1 light + 1 heavy to its own tile. |
+| Where new troops appear | A lord's troops at the lord's castle; yours at your castle nearest the tile. |
+| Timers when land changes hands | Restart at a random point. |
+| Starting troops | Home: 2 lights, 1 heavy; any beyond the home tile's quota are never replaced. A new lord arrives with 1 light and 1 heavy (decided); the rest of their castle tile trains on random-start timers. |
+| Gold costs | Character card 15 (lord or retainer), Claim 5, Grant 5, Release free. Lords start with 30 gold, which has no use until improvements exist. |
+| Knight stats | HP 65, attack 22, cooldown 1.1 (20 damage/s = 4× a light). |
+| Events (held) | Aid ×2 (a lord pays you up to 30g), Muster ×2 (a tile trains 2 turns at once), Good Harvest ×2 (+3g per plains you own), Fortify ×1 (castle full repair, +50 max HP). Free to play. |
+| Calamities (instant) | Pay Your Vassals ×2 (10g to each lord), Defiant Vassal ×2 (a random lord gives no command time next wave), Desertion ×1 (a tenth of your troops, at least one). |
+| Improvements | One per tile. Church 20g (lights/heavies train 1.5× faster; 2g tithe per phase), Intensive Agriculture 25g (+1 knight slot), Smithy 25g (+25% attack) and Armorer 25g (+25% HP) for heavies and knights raised on that tile, Mine 20g (+6g), Lumber Camp 15g (+5g), Reliquary 20g. Improvements stay with the tile when it changes hands. |
+| Discard | 5 gold per card swapped. |
+| Improvements under attack (decided: enemies attack them) | 80 HP; enemies passing within 70 px stop to wreck them, dealing half damage as to castles; they repair 25% per build phase. Destroyed improvements are gone (a reliquary's gold and troops return). Mines on mountains can't be reached. |
+| Champions | HP 180, attack 14, cooldown 1.0, speed 75; no counter or favoured terrain. Bound to the lord's castle, under the vassal leash. |
+| Terrain | Gold: plains 4, hills 10, woods 2, mountains 8. Speed: plains ×1.2, hills ×0.75, woods ×0.7. Favoured-unit bonus ×1.5. |
+| Retainer effects | Marshal (+1 lance: 1 knight, 2 heavies, 4 lights of quota, trained by the lord's castle tile), Castellan (+100 castle HP), Captain (+20% attack — renamed from "Champion" so it isn't confused with champion units), Herald (+8s command time), Steward (pays you 6 gold per phase). A lord's own trait applies too. |
+| Vassal leash | Vassals fight enemies on their lord's land or attacking them, and drop the chase more than 1 hex from that land. |
 | Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |
 | Draws | Start with 5 cards, draw 3 per build phase, hand limit 8. Discard reshuffles when the deck runs out. |
 | Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
-| Response radius | Player troops respond to spotted enemies within 4 hexes of their castle; vassals respond on their lord's land (or next to the castle). |
+| Response radius | Player troops respond to spotted enemies within 4 hexes of their castle. |
 | Defender in a split fight | The friendly side's hex (the side holding the land). |
 | Vassal command limit | 12s of direct command per lord per wave, draining only while their troops are under your orders. |
 | **Castles shoot** | Castles fire at the nearest spotted enemy in range. Added because defenders otherwise lose every even fight. |
 | **Siege is slow** | Soldiers deal half damage to castles. |
 | **Attacking reveals** | An enemy that strikes is spotted for 2s even in fog — otherwise enemies could grind a castle down from an adjacent fog hex, unseen and unanswered. |
 | Unreachable castles | If mountains wall off every castle, enemies give up and leave the field (so a wave can always end). |
+| Wave sizes | Enemies in wave w: 2 + 2w + ⌊0.3·w²⌋ (4 at wave 1, 24 at wave 6, 69 at wave 12), one spawn every 0.15 s. Retuned for land-raised armies: a scripted smart bot wins about half its runs; a naive one falls around wave 8. Type mix unchanged. |
 
 ## Tech
 

@@ -67,6 +67,16 @@ func owner_of(hex: Vector2i) -> int:
 	return owners.get(hex, NO_OWNER)
 
 
+## True if `id` owns a tile within `max_dist` hexes of `hex` (or `hex` itself).
+func near_land_of(hex: Vector2i, id: int, max_dist: int) -> bool:
+	if owner_of(hex) == id:
+		return true
+	for h in HexCoord.in_radius(hex, max_dist):
+		if owner_of(h) == id:
+			return true
+	return false
+
+
 func tiles_owned_by(id: int) -> Array:
 	var result: Array = []
 	for hex in owners:
@@ -93,7 +103,7 @@ func can_place(hex: Vector2i) -> bool:
 	return false
 
 
-## Unexplored fog counts as open ground (OPEN design question â€” placeholder).
+## Unexplored fog counts as open ground (OPEN design question — placeholder).
 func is_passable_hex(hex: Vector2i) -> bool:
 	if not is_in_bounds(hex):
 		return false

@@ -7,6 +7,8 @@ signal state_changed
 enum Phase { BUILD, WAVE, WON, LOST }
 
 const PLAYER_COLOR := Color("4a7fd4")
+## Origin of soldiers no tile raised (starting troops beyond the home tile's quota).
+const NO_ORIGIN := Vector2i(9999, 9999)
 const LORD_COLORS: Array[Color] = [
 	Color("9b59b6"), Color("1abc9c"), Color("e67e22"),
 	Color("e84393"), Color("f1c40f"), Color("8d6e63"),
@@ -28,6 +30,14 @@ var castles: Array[Castle] = []
 var units: Array[Unit] = []
 var home_castle: Castle
 var next_lord_id := 1
+## hex -> {"owner": int, "progress": {unit type -> float turns}}. Per-tile training
+## timers; restarted at a random point whenever the tile changes hands.
+var tile_training: Dictionary = {}
+## hex -> improvement id (Balance.IMPROVEMENTS). Improvements belong to the tile and
+## stay when it changes hands.
+var improvements: Dictionary = {}
+## hex -> Improvement node (what enemies attack).
+var improvement_nodes: Dictionary = {}
 
 var selected_card := -1
 var selected_hex := Vector2i.ZERO
@@ -55,10 +65,13 @@ func _ready() -> void:
 	hex_map.owner_colors[HexMap.PLAYER] = PLAYER_COLOR
 	hex_map.place_tile(HexMap.HOME, Terrain.Type.PLAINS, HexMap.PLAYER)
 	home_castle = _create_castle(HexMap.HOME, HexMap.PLAYER, Balance.HOME_CASTLE_HP, true)
+	# Starting troops fill the home tile's quota first; any beyond it are a one-off
+	# gift that no tile replaces.
 	for t in Balance.STARTING_TROOPS:
-		_spawn_friendly(t, home_castle)
+		var fits: bool = tile_troops(HexMap.HOME)[t] < tile_quota(HexMap.HOME)[t]
+		_spawn_friendly(t, home_castle, HexMap.HOME if fits else NO_ORIGIN)
 	money = Balance.START_MONEY
-	deck.draw(Balance.STARTING_HAND)
+	deck.draw(Balance.STARTING_HAND, false)
 	hud.setup(self)
 	_begin_build_phase(true)
 
@@ -107,16 +120,18 @@ func _begin_build_phase(first := false) -> void:
 		money += income(HexMap.PLAYER)
 		for lord in lords.values():
 			lord.gold += income(lord.id)
-		_tick_training()
+		_tick_land_training()
 		for u in units:
 			if u.side == Unit.Side.FRIENDLY:
 				u.hp = u.max_hp
 		for c in castles:
 			c.repair(Balance.CASTLE_REPAIR_PER_PHASE)
-		deck.draw(Balance.DRAWS_PER_PHASE)
-	for lord in lords.values():
-		_lord_recruit(lord)
-	notify("Build phase â€” wave %d is coming" % (wave + 1))
+		for imp in improvement_nodes.values():
+			imp.repair(Balance.CASTLE_REPAIR_PER_PHASE)
+	notify("Build phase — wave %d is coming" % (wave + 1))
+	if not first:
+		deck.hand_limit = hand_limit()
+		_resolve_calamities(deck.draw(Balance.DRAWS_PER_PHASE))
 	state_changed.emit()
 
 
@@ -129,7 +144,10 @@ func start_wave() -> void:
 	_spawn_queue = Waves.build_spawn_queue(wave, hex_map)
 	_spawn_timer = 0.0
 	for lord in lords.values():
-		lord.command_time_left = lord.command_duration()
+		lord.command_time_left = 0.0 if lord.defiant else lord.command_duration()
+		if lord.defiant:
+			notify("%s ignores your summons this wave" % lord.lord_name)
+		lord.defiant = false
 	sfx.play_ui("horn")
 	notify("Wave %d has begun" % wave)
 	state_changed.emit()
@@ -183,9 +201,18 @@ func units_at(castle: Castle) -> Array:
 	return out
 
 
-func _spawn_friendly(type: int, castle: Castle) -> Unit:
+## `origin` is the tile whose quota this soldier fills.
+func _spawn_friendly(type: int, castle: Castle, origin: Vector2i) -> Unit:
 	var u := Unit.new()
 	u.setup(self, Unit.Side.FRIENDLY, type, castle.owner_id, castle, owner_color(castle.owner_id))
+	u.origin_hex = origin
+	if type == Balance.UnitType.HEAVY or type == Balance.UnitType.KNIGHT:
+		match improvements.get(origin, ""):
+			"smithy":
+				u.attack *= Balance.SMITHY_ATTACK_MULT
+			"armorer":
+				u.max_hp *= Balance.ARMORER_HP_MULT
+				u.hp = u.max_hp
 	u.idle_offset = _idle_slot(castle)
 	u.position = castle.position + u.idle_offset
 	unit_layer.add_child(u)
@@ -202,14 +229,23 @@ func spawn_enemy(type: int, pos: Vector2) -> Unit:
 	return u
 
 
+## Where a soldier waits at a castle: rings around it, skipping spots on mountains
+## (big garrisons spill into neighbouring hexes).
 func _idle_slot(castle: Castle) -> Vector2:
 	var i := units_at(castle).size()
-	var ring := int(i / 8.0)
-	return Vector2.RIGHT.rotated(i * TAU / 8.0 + ring * 0.4) * (24.0 + ring * 14.0)
+	for step in 64:
+		var n := i + step
+		var ring := int(n / 8.0)
+		var offset := Vector2.RIGHT.rotated(n * TAU / 8.0 + ring * 0.4) * (24.0 + ring * 14.0)
+		if hex_map.is_passable_at(castle.position + offset):
+			return offset
+	return Vector2.ZERO
 
 
 func on_unit_died(u: Unit) -> void:
 	units.erase(u)
+	if u.champion_card != null and lords.has(u.owner_id):
+		_champion_died(lords[u.owner_id], u.champion_card)
 	if selected_units.has(u):
 		selected_units.erase(u)
 		state_changed.emit()
@@ -313,15 +349,6 @@ func _on_castle_fallen(c: Castle) -> void:
 	state_changed.emit()
 
 
-func _tick_training() -> void:
-	for c in castles:
-		for entry in c.training.duplicate():
-			entry["phases_left"] -= 1
-			if entry["phases_left"] <= 0:
-				c.training.erase(entry)
-				_spawn_friendly(entry["type"], c)
-
-
 # --- Economy -----------------------------------------------------------------
 
 func owner_color(owner_id: int) -> Color:
@@ -340,36 +367,152 @@ func owner_name(owner_id: int) -> String:
 	return "Unowned"
 
 
+## Gold an owner collects each build phase: their tiles' gold (adjusted by
+## improvements, less church tithes), plus — for you — what your stewards pay.
 func income(owner_id: int) -> int:
 	var total := 0
 	for h in hex_map.tiles_owned_by(owner_id):
-		total += Balance.TERRAIN_MONEY[hex_map.terrain_at(h)]
-	if lords.has(owner_id):
-		total += (lords[owner_id] as Lord).income_bonus()
+		total += tile_gold(h)
+	if owner_id == HexMap.PLAYER:
+		for lord in lords.values():
+			total += Balance.STEWARD_PAYS_YOU * lord.count_trait("steward")
 	return total
 
 
-func support_cap(owner_id: int) -> int:
-	var total := 0
+## A tile's gold for its owner after improvements (can be negative with a church tithe).
+func tile_gold(hex: Vector2i) -> int:
+	var gold: int = Balance.TERRAIN_MONEY[hex_map.terrain_at(hex)]
+	match improvements.get(hex, ""):
+		"mine":
+			gold += Balance.MINE_GOLD
+		"lumber_camp":
+			gold += Balance.LUMBER_CAMP_GOLD
+		"church":
+			gold -= Balance.CHURCH_TITHE
+		"reliquary":
+			gold = 0
+	return gold
+
+
+## Your hand size: the base limit plus one per reliquary on land you own.
+func hand_limit() -> int:
+	var n := Balance.HAND_LIMIT
+	for h in hex_map.tiles_owned_by(HexMap.PLAYER):
+		if improvements.get(h, "") == "reliquary":
+			n += 1
+	return n
+
+
+# --- Troops from land --------------------------------------------------------
+
+## How many of each type this tile can keep in the field for its owner.
+func tile_quota(hex: Vector2i) -> Dictionary:
+	var q: Dictionary = (Balance.TERRAIN_QUOTA[hex_map.terrain_at(hex)] as Dictionary).duplicate()
+	var owner_id := hex_map.owner_of(hex)
+	if owner_id == HexMap.NO_OWNER:
+		return q
+	var c := castle_at(hex)
+	if c != null and c.owner_id == owner_id:
+		for t in q:
+			q[t] += Balance.CASTLE_QUOTA_PER_LEVEL[t] * (c.level - 1)
+	var lord: Lord = lords.get(owner_id)
+	if lord != null and lord.castle != null and lord.castle.hex == hex:
+		var lances := lord.count_trait("marshal")
+		for t in q:
+			q[t] += Balance.LANCE[t] * lances
+	if improvements.get(hex, "") == "agriculture":
+		q[Balance.UnitType.KNIGHT] += 1
+	if improvements.get(hex, "") == "reliquary":
+		# A reliquary soaks up the tile's troops as well as its gold.
+		for t in q:
+			q[t] = 0
+	return q
+
+
+## Living soldiers of the tile's current owner that this tile raised, by type.
+func tile_troops(hex: Vector2i) -> Dictionary:
+	var counts := {}
+	for t in Balance.TROOP_TYPES:
+		counts[t] = 0
+	for u in units_of(hex_map.owner_of(hex)):
+		if u.origin_hex == hex and counts.has(u.type):
+			counts[u.type] += 1
+	return counts
+
+
+## The tile's training timers (turns of progress per type), restarted at random
+## points if the tile has changed hands since they were last used.
+func tile_progress(hex: Vector2i) -> Dictionary:
+	var owner_id := hex_map.owner_of(hex)
+	var entry: Dictionary = tile_training.get(hex, {})
+	if entry.is_empty() or entry["owner"] != owner_id:
+		var progress := {}
+		for t in Balance.TROOP_TYPES:
+			progress[t] = randf() * Balance.UNITS[t]["train_turns"]
+		entry = {"owner": owner_id, "progress": progress}
+		tile_training[hex] = entry
+	return entry["progress"]
+
+
+## The castle a tile's new troops report to: its lord's castle, or your nearest castle.
+func troop_castle_for(hex: Vector2i) -> Castle:
+	var owner_id := hex_map.owner_of(hex)
+	if lords.has(owner_id):
+		var lord: Lord = lords[owner_id]
+		return lord.castle if lord.castle != null and lord.castle.alive else null
+	if owner_id != HexMap.PLAYER:
+		return null
+	var best: Castle = null
+	var best_d := 1 << 30
+	for c in player_castles():
+		var d := HexCoord.distance(c.hex, hex)
+		if d < best_d:
+			best_d = d
+			best = c
+	return best
+
+
+## One turn of training on every owned tile.
+func _tick_land_training() -> void:
+	for hex in hex_map.tiles:
+		if hex_map.owner_of(hex) != HexMap.NO_OWNER:
+			_train_tile(hex, 1.0)
+
+
+## Under quota, each timer advances and yields a soldier every time it fills.
+## At quota it idles at zero, so a loss restarts it from scratch.
+func _train_tile(hex: Vector2i, turns: float) -> void:
+	var castle := troop_castle_for(hex)
+	if castle == null:
+		return
+	var quota := tile_quota(hex)
+	var have := tile_troops(hex)
+	var progress := tile_progress(hex)
+	var church: bool = improvements.get(hex, "") == "church"
+	for t in Balance.TROOP_TYPES:
+		var interval: float = Balance.UNITS[t]["train_turns"]
+		if have[t] >= quota[t]:
+			progress[t] = 0.0
+			continue
+		# A church speeds lights and heavies; knights keep their pace so they stay rare.
+		progress[t] += turns * (Balance.CHURCH_TRAIN_MULT if church and t != Balance.UnitType.KNIGHT else 1.0)
+		while progress[t] >= interval and have[t] < quota[t]:
+			progress[t] -= interval
+			_spawn_friendly(t, castle, hex)
+			have[t] += 1
+		if have[t] >= quota[t]:
+			progress[t] = 0.0
+
+
+## An owner's troops in the field (x) against the total quota of their land (y).
+## x can exceed y: starting troops beyond quota, or land that changed hands.
+func troop_totals(owner_id: int) -> Vector2i:
+	var quota := 0
 	for h in hex_map.tiles_owned_by(owner_id):
-		total += Balance.TERRAIN_SUPPORT[hex_map.terrain_at(h)]
-	for c in castles:
-		if c.alive and c.owner_id == owner_id:
-			total += (c.level - 1) * Balance.CASTLE_SUPPORT_PER_LEVEL
-	if lords.has(owner_id):
-		total += (lords[owner_id] as Lord).support_bonus()
-	return total
-
-
-func support_used(owner_id: int) -> int:
-	var total := 0
-	for u in units_of(owner_id):
-		total += u.support()
-	for c in castles:
-		if c.owner_id == owner_id:
-			for entry in c.training:
-				total += Balance.UNITS[entry["type"]]["support"]
-	return total
+		var q := tile_quota(h)
+		for t in q:
+			quota += q[t]
+	return Vector2i(units_of(owner_id).size(), quota)
 
 
 func player_tile_count() -> int:
@@ -394,9 +537,18 @@ func card_valid_at(index: int, hex: Vector2i) -> bool:
 	if index < 0 or index >= deck.hand.size():
 		return false
 	var card := deck.hand[index]
-	if card.kind == Card.Kind.LAND:
-		return hex_map.can_place(hex)
-	return can_seat_lord(hex) or lord_at(hex) != null
+	if money < card.play_cost():
+		return false
+	match card.kind:
+		Card.Kind.LAND:
+			return hex_map.can_place(hex)
+		Card.Kind.CHARACTER:
+			return can_seat_lord(hex) or lord_at(hex) != null
+		Card.Kind.EVENT:
+			return _event_valid(card.effect_id, hex)
+		Card.Kind.IMPROVEMENT:
+			return can_improve(card.effect_id, hex)
+	return false
 
 
 func play_card(index: int, hex: Vector2i) -> bool:
@@ -404,19 +556,176 @@ func play_card(index: int, hex: Vector2i) -> bool:
 		notify("Cards can only be played during the build phase")
 		return false
 	if not card_valid_at(index, hex):
-		notify("Can't play that card there")
+		var cost := deck.hand[index].play_cost()
+		if money < cost:
+			notify("That card costs %d gold" % cost)
+		else:
+			notify("Can't play that card there")
 		return false
 	var card := deck.play(index)
-	if card.kind == Card.Kind.LAND:
-		hex_map.place_tile(hex, card.terrain)
-		sfx.play("place", hex_map.hex_center(hex), 0.0)
-	elif can_seat_lord(hex):
-		_create_lord(card, hex)
-	else:
-		_add_retainer(lord_at(hex), card)
+	money -= card.play_cost()
+	match card.kind:
+		Card.Kind.LAND:
+			hex_map.place_tile(hex, card.terrain)
+			sfx.play("place", hex_map.hex_center(hex), 0.0)
+		Card.Kind.CHARACTER:
+			if can_seat_lord(hex):
+				_create_lord(card, hex)
+			else:
+				_add_retainer(lord_at(hex), card)
+		Card.Kind.EVENT:
+			_play_event(card.effect_id, hex)
+		Card.Kind.IMPROVEMENT:
+			_build_improvement(card.effect_id, hex)
 	selected_card = -1
 	state_changed.emit()
 	return true
+
+
+func can_discard() -> bool:
+	return phase == Phase.BUILD and money >= Balance.DISCARD_COST
+
+
+## Discards a card from your hand for gold and draws a replacement.
+func discard_card(index: int) -> void:
+	if not can_discard() or index < 0 or index >= deck.hand.size():
+		return
+	money -= Balance.DISCARD_COST
+	deck.hand_limit = hand_limit()
+	var calamities := deck.discard_and_draw(index)
+	selected_card = -1
+	sfx.play_ui("select")
+	_resolve_calamities(calamities)
+	state_changed.emit()
+
+
+# --- Events ------------------------------------------------------------------
+
+func _event_valid(id: String, hex: Vector2i) -> bool:
+	if not hex_map.is_placed(hex):
+		return false
+	match Balance.EVENTS[id]["target"]:
+		"lord":
+			return lord_at(hex) != null
+		"owned":
+			return hex_map.owner_of(hex) != HexMap.NO_OWNER and troop_castle_for(hex) != null
+		"castle":
+			return castle_at(hex) != null
+	return true
+
+
+func _play_event(id: String, hex: Vector2i) -> void:
+	match id:
+		"aid":
+			var lord := lord_at(hex)
+			var amount := mini(lord.gold, Balance.AID_MAX)
+			lord.gold -= amount
+			money += amount
+			notify("Aid: %s pays you %d gold" % [lord.lord_name, amount])
+		"muster":
+			_train_tile(hex, Balance.MUSTER_TURNS)
+			notify("Muster: the land raises its troops")
+		"harvest":
+			var plains := 0
+			for h in hex_map.tiles_owned_by(HexMap.PLAYER):
+				if hex_map.terrain_at(h) == Terrain.Type.PLAINS:
+					plains += 1
+			money += plains * Balance.HARVEST_PER_PLAINS
+			notify("Good Harvest: +%d gold from %d plains" % [plains * Balance.HARVEST_PER_PLAINS, plains])
+		"fortify":
+			var c := castle_at(hex)
+			c.max_hp += Balance.FORTIFY_HP
+			c.hp = c.max_hp
+			c.queue_redraw()
+			notify("Fortify: the castle is repaired and strengthened")
+	sfx.play_ui("coin")
+
+
+# --- Calamities ----------------------------------------------------------------
+
+func _resolve_calamities(cards: Array[Card]) -> void:
+	for card in cards:
+		_resolve_calamity(card.effect_id)
+
+
+func _resolve_calamity(id: String) -> void:
+	var title: String = Balance.CALAMITIES[id]["name"]
+	var detail := ""
+	match id:
+		"pay_vassals":
+			var paid := 0
+			for lord in lords.values():
+				var amount := mini(money, Balance.PAY_VASSALS_EACH)
+				money -= amount
+				lord.gold += amount
+				paid += amount
+			detail = "you pay %d gold to your lords" % paid if not lords.is_empty() else "you have no vassals to pay"
+		"defiance":
+			if lords.is_empty():
+				detail = "but you have no vassals"
+			else:
+				var lord: Lord = lords.values().pick_random()
+				lord.defiant = true
+				detail = "%s will ignore your summons next wave" % lord.lord_name
+		"desertion":
+			var mine: Array = []
+			for u in units_of(HexMap.PLAYER):
+				if u.type != Balance.UnitType.CHAMPION:
+					mine.append(u)
+			mine.shuffle()
+			var lost := mini(mine.size(), maxi(1, floori(mine.size() * Balance.DESERTION_SHARE)))
+			for i in lost:
+				mine[i].die()
+			detail = "%d of your troops desert" % lost
+	sfx.play_ui("horn")
+	notify("Calamity — %s: %s" % [title, detail])
+
+
+# --- Improvements --------------------------------------------------------------
+
+## Whether `id` can be built on this tile: owned, unimproved, allowed terrain, and the
+## owner (you, or the lord from their own gold) can pay.
+func can_improve(id: String, hex: Vector2i) -> bool:
+	if phase != Phase.BUILD or not hex_map.is_placed(hex) or improvements.has(hex):
+		return false
+	var owner_id := hex_map.owner_of(hex)
+	if owner_id == HexMap.NO_OWNER:
+		return false
+	var info: Dictionary = Balance.IMPROVEMENTS[id]
+	var t := hex_map.terrain_at(hex)
+	var allowed: Array = info["terrain"]
+	if allowed.is_empty() and not Terrain.is_passable(t):
+		return false
+	if not allowed.is_empty() and not allowed.has(t):
+		return false
+	return _owner_gold(owner_id) >= info["cost"]
+
+
+func _owner_gold(owner_id: int) -> int:
+	if owner_id == HexMap.PLAYER:
+		return money
+	var lord: Lord = lords.get(owner_id)
+	return lord.gold if lord != null else 0
+
+
+func _build_improvement(id: String, hex: Vector2i) -> void:
+	var info: Dictionary = Balance.IMPROVEMENTS[id]
+	var owner_id := hex_map.owner_of(hex)
+	if owner_id == HexMap.PLAYER:
+		money -= info["cost"]
+	else:
+		(lords[owner_id] as Lord).gold -= info["cost"]
+	improvements[hex] = id
+	var imp := Improvement.new()
+	imp.hex = hex
+	imp.id = id
+	imp.position = hex_map.hex_center(hex) + Vector2(0, hex_map.hex_size * 0.55)
+	imp.destroyed.connect(_on_improvement_destroyed)
+	castle_layer.add_child(imp)
+	improvement_nodes[hex] = imp
+	deck.hand_limit = hand_limit()
+	sfx.play("place", hex_map.hex_center(hex), 0.0)
+	notify("%s built (%s pays %d gold)" % [info["name"], owner_name(owner_id), info["cost"]])
 
 
 ## Lords can be seated on any explored, unowned (including fallow), passable tile without a castle.
@@ -443,78 +752,41 @@ func _create_lord(card: Card, hex: Vector2i) -> Lord:
 	hex_map.owner_colors[lord.id] = lord.color
 	hex_map.set_tile_owner(hex, lord.id)
 	lord.castle = _create_castle(hex, lord.id, Balance.LORD_CASTLE_HP + lord.castle_hp_bonus(), false)
-	_lord_recruit(lord)
+	# One light and one heavy from the castle itself; they fill the seat tile's quota.
+	for t in Balance.LORD_STARTING_TROOPS:
+		var fits: bool = tile_troops(hex)[t] < tile_quota(hex)[t]
+		_spawn_friendly(t, lord.castle, hex if fits else NO_ORIGIN)
 	sfx.play_ui("coin")
 	notify("%s is now your vassal" % lord.lord_name)
 	return lord
 
 
+## A retainer joins the lord: their trait applies, and they take the field as a champion.
 func _add_retainer(lord: Lord, card: Card) -> void:
 	lord.retainers.append(card)
 	if card.trait_id == "castellan":
 		lord.castle.max_hp += Balance.TRAIT_CASTLE_HP
 		lord.castle.hp += Balance.TRAIT_CASTLE_HP
 		lord.castle.queue_redraw()
-	_lord_recruit(lord)
+	var champ := _spawn_friendly(Balance.UnitType.CHAMPION, lord.castle, NO_ORIGIN)
+	champ.champion_card = card
+	champ.letter = card.character_name.substr(0, 1)
 	sfx.play_ui("coin")
-	notify("%s enters the service of %s" % [card.character_name, lord.lord_name])
+	notify("%s enters the service of %s and rides as their champion" % [card.character_name, lord.lord_name])
 
 
-## Lords spend their own gold on troops, drifting toward their troop ratio, up to their
-## support cap. They buy whichever type they're most short of; if that type doesn't fit
-## their remaining support they take the next-most-needed that does; if they can't
-## afford it, they save their gold for next phase.
-func _lord_recruit(lord: Lord) -> void:
+## A champion fell: the lord loses that retainer and their trait (unless the lord
+## themself is falling, in which case everything goes anyway).
+func _champion_died(lord: Lord, card: Card) -> void:
 	if lord.castle == null or not lord.castle.alive:
 		return
-	while true:
-		var counts := _lord_troop_counts(lord)
-		var headroom := support_cap(lord.id) - support_used(lord.id)
-		var t := -1
-		for candidate in Game.types_by_need(counts, lord.troop_ratio):
-			if Balance.UNITS[candidate]["support"] <= headroom:
-				t = candidate
-				break
-		if t < 0 or lord.gold < Balance.UNITS[t]["cost"]:
-			return
-		lord.gold -= Balance.UNITS[t]["cost"]
-		_queue_or_spawn(t, lord.castle)
-
-
-## The lord's troops by type, counting knights still in training.
-func _lord_troop_counts(lord: Lord) -> Dictionary:
-	var counts := {}
-	for t in lord.troop_ratio:
-		counts[t] = 0
-	for u in units_of(lord.id):
-		counts[u.type] = counts.get(u.type, 0) + 1
-	for entry in lord.castle.training:
-		counts[entry["type"]] = counts.get(entry["type"], 0) + 1
-	return counts
-
-
-## Unit types ordered from most to least needed to move `counts` toward `ratio`
-## (largest shortfall against the ratio's share of one more unit comes first).
-static func types_by_need(counts: Dictionary, ratio: Dictionary) -> Array:
-	var weight_total := 0.0
-	var unit_total := 1
-	for t in ratio:
-		weight_total += ratio[t]
-		unit_total += counts.get(t, 0)
-	var types: Array = ratio.keys()
-	types.sort_custom(func(a, b):
-		var need_a: float = ratio[a] / weight_total * unit_total - counts.get(a, 0)
-		var need_b: float = ratio[b] / weight_total * unit_total - counts.get(b, 0)
-		return need_a > need_b)
-	return types
-
-
-func _queue_or_spawn(t: int, castle: Castle) -> void:
-	var phases: int = Balance.UNITS[t]["train_phases"]
-	if phases > 0:
-		castle.training.append({"type": t, "phases_left": phases})
-	else:
-		_spawn_friendly(t, castle)
+	lord.retainers.erase(card)
+	if card.trait_id == "castellan":
+		lord.castle.max_hp -= Balance.TRAIT_CASTLE_HP
+		lord.castle.hp = minf(lord.castle.hp, lord.castle.max_hp)
+		lord.castle.queue_redraw()
+	notify("%s, champion of %s, has fallen — the %s is lost" % [
+		card.character_name, lord.lord_name, card.trait_id.capitalize()])
 
 
 # --- Tile & castle actions (build phase) -------------------------------------
@@ -522,22 +794,25 @@ func _queue_or_spawn(t: int, castle: Castle) -> void:
 func can_claim(hex: Vector2i) -> bool:
 	return phase == Phase.BUILD and hex_map.is_placed(hex) \
 		and hex_map.owner_of(hex) == HexMap.NO_OWNER \
-		and player_tile_count() < player_tile_cap()
+		and player_tile_count() < player_tile_cap() and money >= Balance.CLAIM_COST
 
 
 func claim(hex: Vector2i) -> void:
 	if can_claim(hex):
+		money -= Balance.CLAIM_COST
 		hex_map.set_tile_owner(hex, HexMap.PLAYER)
 		sfx.play_ui("place")
 		state_changed.emit()
 
 
 func can_release(hex: Vector2i) -> bool:
-	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER and castle_at(hex) == null
+	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER and castle_at(hex) == null \
+		and money >= Balance.RELEASE_COST
 
 
 func release(hex: Vector2i) -> void:
 	if can_release(hex):
+		money -= Balance.RELEASE_COST
 		hex_map.set_tile_owner(hex, HexMap.NO_OWNER)
 		state_changed.emit()
 
@@ -554,11 +829,15 @@ func grantable_lords(hex: Vector2i) -> Array:
 	return out
 
 
+func can_grant(hex: Vector2i, lord: Lord) -> bool:
+	return phase == Phase.BUILD and money >= Balance.GRANT_COST and grantable_lords(hex).has(lord)
+
+
 func grant(hex: Vector2i, lord: Lord) -> void:
-	if phase != Phase.BUILD or not grantable_lords(hex).has(lord):
+	if not can_grant(hex, lord):
 		return
+	money -= Balance.GRANT_COST
 	hex_map.set_tile_owner(hex, lord.id)
-	_lord_recruit(lord)
 	state_changed.emit()
 
 
@@ -592,19 +871,15 @@ func upgrade_castle(c: Castle) -> void:
 		state_changed.emit()
 
 
-func can_recruit(c: Castle, t: int) -> bool:
-	var stats: Dictionary = Balance.UNITS[t]
-	return phase == Phase.BUILD and c.alive and c.owner_id == HexMap.PLAYER \
-		and money >= stats["cost"] \
-		and support_used(HexMap.PLAYER) + stats["support"] <= support_cap(HexMap.PLAYER)
-
-
-func recruit(c: Castle, t: int) -> void:
-	if can_recruit(c, t):
-		money -= Balance.UNITS[t]["cost"]
-		_queue_or_spawn(t, c)
-		sfx.play_ui("coin")
-		state_changed.emit()
+func _on_improvement_destroyed(imp: Improvement) -> void:
+	improvements.erase(imp.hex)
+	improvement_nodes.erase(imp.hex)
+	spawn_fx(Fx.Kind.PUFF, imp.position, Color("e8dcc0"))
+	sfx.play("fall", imp.position, 0.0)
+	notify("The enemy has destroyed a %s" % Balance.IMPROVEMENTS[imp.id]["name"])
+	imp.queue_free()
+	deck.hand_limit = hand_limit()
+	state_changed.emit()
 
 
 # --- Selection & orders ------------------------------------------------------
@@ -645,6 +920,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			start_wave()
 		elif key == KEY_X:
 			clear_selected_orders()
+		elif (key == KEY_DELETE or key == KEY_BACKSPACE) and selected_card >= 0:
+			discard_card(selected_card)
 		elif key == KEY_M:
 			notify("Sound off" if sfx.toggle_mute() else "Sound on")
 		elif key == KEY_F1:
@@ -683,8 +960,10 @@ func _right_click(world: Vector2) -> void:
 		if moved > 0:
 			notify("%d troops stationed at this castle" % moved)
 			return
+	if phase == Phase.BUILD:
+		_post_selected(world)
+		return
 	if phase != Phase.WAVE:
-		notify("Orders can only be given during a wave")
 		return
 	var refused := false
 	for u in selected_units:
@@ -698,9 +977,43 @@ func _right_click(world: Vector2) -> void:
 		notify("Some vassal troops have no command time left")
 
 
+## Build phase: send the selected troops to wait at a spot, in a loose cluster. Vassal
+## troops can only be posted on their own lord's land. Posts last until you station
+## the troops at a castle or clear them (X).
+func _post_selected(world: Vector2) -> void:
+	var hex := hex_map.hex_at(world)
+	if not hex_map.is_passable_hex(hex):
+		notify("Troops can't stand there")
+		return
+	var posted := 0
+	var refused := 0
+	var slot := 0
+	for u in selected_units:
+		if u.owner_id != HexMap.PLAYER and hex_map.owner_of(hex) != u.owner_id:
+			refused += 1
+			continue
+		# A loose cluster around the click, skipping spots on mountains.
+		var spot := world
+		for tries in 64:
+			var p := world + Vector2.RIGHT.rotated(slot * 2.4) * sqrt(slot) * 9.0
+			slot += 1
+			if hex_map.is_passable_at(p):
+				spot = p
+				break
+		u.post = spot
+		u.clear_order()
+		posted += 1
+	if posted > 0:
+		notify("%d troops posted" % posted)
+	if refused > 0:
+		notify("Vassal troops can only be posted on their lord's land")
+
+
 func clear_selected_orders() -> void:
 	for u in selected_units:
 		u.clear_order()
+		if phase == Phase.BUILD:
+			u.post = Vector2.INF
 
 
 func _friendly_at(world: Vector2) -> Unit:
@@ -755,9 +1068,15 @@ func _update_hover() -> void:
 	hex_map.set_hover(h, state)
 
 
+## Shows a message; messages arriving while one is still up stack (last three kept).
 func notify(text: String) -> void:
-	message = text
-	message_time_left = 4.0
+	if message_time_left > 0.0 and message != "":
+		var lines := message.split("\n")
+		lines.append(text)
+		message = "\n".join(lines.slice(maxi(0, lines.size() - 3)))
+	else:
+		message = text
+	message_time_left = 5.0
 
 
 # --- Debug -------------------------------------------------------------------
@@ -775,7 +1094,8 @@ func debug_add_gold() -> void:
 	state_changed.emit()
 
 
-## Fills radius 3 with mixed terrain, claims the inner ring, and seats a test lord.
+## Fills radius 3 with mixed terrain, claims the inner ring, seats a test lord, and
+## trains every owned tile up to quota.
 func debug_test_layout() -> void:
 	var pattern := [
 		Terrain.Type.PLAINS, Terrain.Type.WOODS, Terrain.Type.HILLS, Terrain.Type.PLAINS,
@@ -791,12 +1111,14 @@ func debug_test_layout() -> void:
 			hex_map.set_tile_owner(h, HexMap.PLAYER)
 	for h in HexCoord.in_radius(HexMap.HOME, 3):
 		if HexCoord.distance(HexMap.HOME, h) == 3 and can_seat_lord(h):
-			var lord := _create_lord(Card.character("Testwick", "champion"), h)
+			var lord := _create_lord(Card.character("Testwick", "captain"), h)
 			for n in HexCoord.neighbors(h):
 				if hex_map.is_placed(n) and hex_map.owner_of(n) == HexMap.NO_OWNER:
 					hex_map.set_tile_owner(n, lord.id)
-			lord.gold += 100
-			_lord_recruit(lord)
 			break
+	# Fill every owned tile's quota so the layout is ready to fight.
+	for h in hex_map.tiles:
+		if hex_map.owner_of(h) != HexMap.NO_OWNER:
+			_train_tile(h, 3.0)
 	money += 200
 	state_changed.emit()
