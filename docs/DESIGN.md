@@ -43,7 +43,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - **Character cards**, two uses:
   - **Lord** — play on explored land; the character becomes a lord who owns it and gets a castle.
   - **Retainer** — play on an existing lord; enters their service, gives the lord their trait, and **takes the field as a champion** with the lord's troops. If the champion dies, the lord loses that trait.
-- **Open:** Cards drawn per build phase; hand limit.
+- **Decided:** At the start of every build phase (the first included) your hand is drawn up to its limit (8, +1 per reliquary). Calamities drawn on the way resolve and don't take a slot.
 - **Open:** Specific retainer effects. (Ideas: +troop support, +money, castle defense, unit-type bonus, longer player command duration.)
 
 ## Ownership & economy
@@ -103,12 +103,12 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 
 | Terrain | Passable | Unit bonus | Troop quota (L/H/K) | Money |
 |---|---|---|---|---|
-| Plains | Yes | Knight | 8 / 4 / 2 | ? |
-| Hills | Yes | Heavy | 4 / 4 / 1 | ? |
-| Woods | Yes | Light | 8 / 2 / 1 | ? |
+| Plains | Yes | Knight | 2 / 1 / 1 | ? |
+| Hills | Yes | Heavy | 2 / 2 / 0 | ? |
+| Woods | Yes | Light | 3 / 1 / 0 | ? |
 | Mountains | No | — | none | ? |
 
-- **Decided:** the default troop quotas above. **Open:** money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
+- **Decided:** troop quotas cut to about a third of the first defaults (8/4/2, 4/4/1, 8/2/1) so each soldier matters. The split above is a placeholder: knights come only from plains (plus agriculture and a Marshal's lance). **Open:** money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
 - **Decided:** Terrain matters more: a bigger favoured-unit bonus (+50%), movement speed by terrain (plains fast, woods and hills slow), and wider gold differences. Numbers are placeholders.
 - **Decided:** Improvements: church, intensive agriculture, smithy, armorer, mine (hills/mountains), lumber camp (woods), and the **reliquary** — the tile yields no gold and raises no troops, forever, but while you own it your hand holds one more card. Built by playing an improvement card on an owned tile; the owner pays.
 
@@ -120,7 +120,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 |---|---|
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
 | Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
-| Castle upgrade quota | Each castle level above 1 adds 1 light + 1 heavy to its own tile. |
+| Castle upgrade quota | Each castle level above 1 adds 1 light to its own tile (halved with the quota cut; was 1 light + 1 heavy). |
 | Where new troops appear | A lord's troops at the lord's castle; yours at your castle nearest the tile. |
 | Timers when land changes hands | Restart at a random point. |
 | Starting troops | Home: 2 lights, 1 heavy; any beyond the home tile's quota are never replaced. A new lord arrives with 1 light and 1 heavy (decided); the rest of their castle tile trains on random-start timers. |
@@ -133,10 +133,10 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Improvements under attack (decided: enemies attack them) | 80 HP; enemies passing within 70 px stop to wreck them, dealing half damage as to castles; they repair 25% per build phase. Destroyed improvements are gone (a reliquary's gold and troops return). Mines on mountains can't be reached. |
 | Champions | HP 180, attack 14, cooldown 1.0, speed 75; no counter or favoured terrain. Bound to the lord's castle, under the vassal leash. |
 | Terrain | Gold: plains 4, hills 10, woods 2, mountains 8. Speed: plains ×1.2, hills ×0.75, woods ×0.7. Favoured-unit bonus ×1.5. |
-| Retainer effects | Marshal (+1 lance: 1 knight, 2 heavies, 4 lights of quota, trained by the lord's castle tile), Castellan (+100 castle HP), Captain (+20% attack — renamed from "Champion" so it isn't confused with champion units), Herald (+8s command time), Steward (pays you 6 gold per phase). A lord's own trait applies too. |
+| Retainer effects | Marshal (+1 lance: 1 knight, 1 heavy, 2 lights of quota — halved with the quota cut, was 1/2/4 — trained by the lord's castle tile), Castellan (+100 castle HP), Captain (+20% attack — renamed from "Champion" so it isn't confused with champion units), Herald (+8s command time), Steward (pays you 6 gold per phase). A lord's own trait applies too. |
 | Vassal leash | Vassals fight enemies on their lord's land or attacking them, and drop the chase more than 1 hex from that land. |
 | Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |
-| Draws | Start with 5 cards, draw 3 per build phase, hand limit 8. Discard reshuffles when the deck runs out. |
+| Draws | Hand refills to its limit (8, +1 per reliquary) every build phase, the first included. Discard reshuffles when the deck runs out. |
 | Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
 | Response radius | Player troops respond to spotted enemies within 4 hexes of their castle. |
 | Defender in a split fight | The friendly side's hex (the side holding the land). |

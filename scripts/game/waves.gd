@@ -48,31 +48,25 @@ static func edge_hexes(dir_name: String, map: HexMap) -> Array:
 	return out
 
 
-## Spawn entries {"type", "pos"}, interleaved across directions so they arrive together.
+## Spawn entries {"type", "pos", "at"} sorted by "at" (seconds into the wave). Each
+## direction trickles its enemies in at SPAWN_INTERVAL, all directions at once.
 static func build_spawn_queue(wave: int, map: HexMap) -> Array:
 	var comp := composition(wave)
-	var lanes: Array = []
+	var queue: Array = []
 	for d in comp:
 		var edges := edge_hexes(d, map)
 		if edges.is_empty():
 			continue
-		var lane: Array = []
+		var i := 0
 		for t in comp[d]:
-			lane.append({"type": t, "pos": spawn_point(edges, map)})
-		lanes.append(lane)
-	var queue: Array = []
-	var i := 0
-	var more := true
-	while more:
-		more = false
-		for lane in lanes:
-			if i < lane.size():
-				queue.append(lane[i])
-				more = true
-		i += 1
+			var at := maxf(0.0, i * Balance.SPAWN_INTERVAL + randf_range(-Balance.SPAWN_JITTER, Balance.SPAWN_JITTER))
+			queue.append({"type": t, "pos": spawn_point(edges, map), "at": at})
+			i += 1
+	queue.sort_custom(func(a, b): return a["at"] < b["at"])
 	return queue
 
 
 static func spawn_point(edges: Array, map: HexMap) -> Vector2:
 	var h: Vector2i = edges[randi() % edges.size()]
-	return map.hex_center(h) + Vector2(randf_range(-10.0, 10.0), randf_range(-10.0, 10.0))
+	var s := Balance.SPAWN_SCATTER
+	return map.hex_center(h) + Vector2(randf_range(-s, s), randf_range(-s, s))

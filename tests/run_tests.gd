@@ -81,7 +81,11 @@ func _test_deck() -> void:
 	# Later, a calamity is resolved, not held.
 	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
 	var drawn := deck.draw(1)
-	check(drawn.size() == 1 and deck.hand.size() == 1 and deck.discard_pile.has(drawn[0]), "drawn calamities go to the discard pile for resolving")
+	check(drawn.size() == 1 and deck.hand.size() == 2 and deck.discard_pile.has(drawn[0]), "drawn calamities go to the discard pile for resolving, and don't use up the draw")
+	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
+	deck.fill()
+	check(deck.hand.size() == deck.hand_limit, "fill draws up to the hand limit")
+	deck.hand.resize(1)
 	var before := deck.hand[0]
 	deck.discard_and_draw(0)
 	check(deck.hand.size() == 1 and deck.discard_pile.has(before), "discard and draw swaps a card")
@@ -122,7 +126,7 @@ func _test_game() -> void:
 	await process_frame
 
 	check(game.phase == Game.Phase.BUILD, "starts in build phase")
-	check(game.deck.hand.size() == Balance.STARTING_HAND, "starting hand")
+	check(game.deck.hand.size() == Balance.HAND_LIMIT, "opening hand is full")
 	check(game.friendlies().size() == Balance.STARTING_TROOPS.size(), "starting troops")
 	check(game.home_castle != null and game.home_castle.alive, "home castle exists")
 	var home_raised := game.tile_troops(HexMap.HOME)
@@ -176,9 +180,9 @@ func _test_game() -> void:
 	check(arrived.size() == 2 and arrived[0].type != arrived[1].type, "lord arrives with one light and one heavy")
 	var base_q: Dictionary = Balance.TERRAIN_QUOTA[game.hex_map.terrain_at(lord_hex)]
 	var lord_q := game.tile_quota(lord_hex)
-	check(lord_q[Balance.UnitType.KNIGHT] == base_q[Balance.UnitType.KNIGHT] + 1
-		and lord_q[Balance.UnitType.HEAVY] == base_q[Balance.UnitType.HEAVY] + 2
-		and lord_q[Balance.UnitType.LIGHT] == base_q[Balance.UnitType.LIGHT] + 4, "a Marshal adds one 1:2:4 lance")
+	check(lord_q[Balance.UnitType.KNIGHT] == base_q[Balance.UnitType.KNIGHT] + Balance.LANCE[Balance.UnitType.KNIGHT]
+		and lord_q[Balance.UnitType.HEAVY] == base_q[Balance.UnitType.HEAVY] + Balance.LANCE[Balance.UnitType.HEAVY]
+		and lord_q[Balance.UnitType.LIGHT] == base_q[Balance.UnitType.LIGHT] + Balance.LANCE[Balance.UnitType.LIGHT], "a Marshal adds one lance")
 	var hp_before := lord.castle.max_hp
 	check(game.play_card(0, lord_hex), "add a retainer")
 	check(lord.retainers.size() == 1, "retainer recorded")
@@ -461,6 +465,14 @@ func _test_no_mountain_slots() -> void:
 		if not game.hex_map.is_passable_at(u.position):
 			bad += 1
 	check(bad == 0, "no soldier is placed on a mountain")
+	# Wave spawns are spread out over time, not dumped at once.
+	var queue := Waves.build_spawn_queue(12, game.hex_map)
+	var last: float = queue[queue.size() - 1]["at"]
+	var sorted := true
+	for i in range(1, queue.size()):
+		sorted = sorted and queue[i]["at"] >= queue[i - 1]["at"]
+	check(queue.size() == Waves.size(12) and sorted, "spawn queue holds the wave in arrival order")
+	check(last >= (Waves.size(12) / 4 - 1) * Balance.SPAWN_INTERVAL - Balance.SPAWN_JITTER, "wave 12 trickles in over time")
 	game.queue_free()
 	await process_frame
 
