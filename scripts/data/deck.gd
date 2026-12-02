@@ -24,10 +24,11 @@ func _init() -> void:
 	draw_pile.shuffle()
 
 
-## Draws up to `count` cards; stops early at the hand limit (the rest stay on the pile).
-## A calamity counts as a draw but goes straight to the discard pile and is returned
-## for the game to resolve. With allow_calamities false (the opening hand), any
-## calamity drawn goes back to the bottom of the pile instead.
+## Draws `count` cards into the hand; stops early at the hand limit (the rest stay on
+## the pile). A calamity doesn't take a slot or count toward `count`: it goes straight
+## to the discard pile and is returned for the game to resolve, and drawing carries on.
+## With allow_calamities false (the opening hand), any calamity drawn goes back to the
+## bottom of the pile instead.
 func draw(count: int, allow_calamities := true) -> Array[Card]:
 	var calamities: Array[Card] = []
 	var guard := 0
@@ -51,8 +52,13 @@ func draw(count: int, allow_calamities := true) -> Array[Card]:
 			calamities.append(card)
 		else:
 			hand.append(card)
-		drawn += 1
+			drawn += 1
 	return calamities
+
+
+## Draws until the hand is at its limit.
+func fill(allow_calamities := true) -> Array[Card]:
+	return draw(hand_limit - hand.size(), allow_calamities)
 
 
 ## Removes the card from the hand and discards it.

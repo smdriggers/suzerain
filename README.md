@@ -66,11 +66,11 @@ New card types
 Rule
 Value
 Starting hand
-5 cards
+Drawn up to the hand limit
 Draw per build phase
-3 cards (not on the first phase)
+Draw up to the hand limit (calamities drawn along the way don't take a slot)
 Hand limit
-8 cards (extra draws are skipped)
+8 cards, +1 per reliquary you own
 Empty draw pile
 Discard pile is shuffled back in
 Characters in the deck

@@ -31,20 +31,22 @@ const TERRAIN_SPEED := {
 
 # --- Troops from land ---------------------------------------------------------
 ## DECIDED: troops come from land, not gold. Each owned tile trains toward its own
-## per-type quota, one timer per type. DECIDED: the default quotas below;
+## per-type quota, one timer per type. DECIDED: quotas cut to about a third (Dec 1)
+## so each soldier matters; the split per terrain is a placeholder (knights from plains);
 ## lights always get more than one slot per tile.
 const TERRAIN_QUOTA := {
-	Terrain.Type.PLAINS: {UnitType.LIGHT: 8, UnitType.HEAVY: 4, UnitType.KNIGHT: 2},
-	Terrain.Type.HILLS: {UnitType.LIGHT: 4, UnitType.HEAVY: 4, UnitType.KNIGHT: 1},
-	Terrain.Type.WOODS: {UnitType.LIGHT: 8, UnitType.HEAVY: 2, UnitType.KNIGHT: 1},
+	Terrain.Type.PLAINS: {UnitType.LIGHT: 2, UnitType.HEAVY: 1, UnitType.KNIGHT: 1},
+	Terrain.Type.HILLS: {UnitType.LIGHT: 2, UnitType.HEAVY: 2, UnitType.KNIGHT: 0},
+	Terrain.Type.WOODS: {UnitType.LIGHT: 3, UnitType.HEAVY: 1, UnitType.KNIGHT: 0},
 	Terrain.Type.MOUNTAINS: {UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
 }
 ## Placeholder: each castle level above 1 adds this quota to the castle's own tile
-## (replaces the old castle troop-support bonus).
-const CASTLE_QUOTA_PER_LEVEL := {UnitType.LIGHT: 1, UnitType.HEAVY: 1, UnitType.KNIGHT: 0}
-## DECIDED: a Marshal adds one lance (1 knight, 2 heavies, 4 lights) to the lord's
-## quotas. Placeholder: the lance is trained by the lord's castle tile.
-const LANCE := {UnitType.LIGHT: 4, UnitType.HEAVY: 2, UnitType.KNIGHT: 1}
+## (halved with the quota cut, Dec 1: was 1 light + 1 heavy).
+const CASTLE_QUOTA_PER_LEVEL := {UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0}
+## DECIDED: a Marshal adds one lance to the lord's quotas, halved with the quota cut
+## (Dec 1: was 1 knight, 2 heavies, 4 lights; the knight stays). Placeholder: the
+## lance is trained by the lord's castle tile.
+const LANCE := {UnitType.LIGHT: 2, UnitType.HEAVY: 1, UnitType.KNIGHT: 1}
 
 # --- Units -------------------------------------------------------------------
 ## train_turns (DECIDED): one new soldier of that type per this many build phases,
@@ -146,7 +148,7 @@ const VASSAL_COMMAND_SECONDS := 12.0
 # --- Character traits (apply to the lord, whether from the lord or a retainer) -
 ## OPEN: retainer effects. Placeholder set.
 const TRAITS := {
-	"marshal": "+1 lance of troop quota (1 knight, 2 heavies, 4 lights)",
+	"marshal": "+1 lance of troop quota (1 knight, 1 heavy, 2 lights)",
 	"castellan": "+100 castle HP",
 	"captain": "+20% troop attack",
 	"herald": "+8s of your command time",
@@ -159,9 +161,8 @@ const TRAIT_COMMAND_BONUS := 8.0
 const STEWARD_PAYS_YOU := 6
 
 # --- Cards -------------------------------------------------------------------
-## OPEN: draws per phase and hand limit.
-const STARTING_HAND := 5
-const DRAWS_PER_PHASE := 3
+## Decided: the hand is drawn up to its limit at the start of every build phase,
+## including the first (calamities drawn on the way don't take a slot).
 const HAND_LIMIT := 8
 const LAND_CARDS := {
 	Terrain.Type.PLAINS: 10,
@@ -258,5 +259,10 @@ const BUILD_PHASE_SECONDS := 45.0
 ## Placeholder: how steeply waves grow (enemies = 2 + 2w + WAVE_GROWTH·w²). Was 1/24
 ## when armies were bought with gold; retuned for land-raised armies.
 const WAVE_GROWTH := 0.3
-## Seconds between spawns (alternating directions, so each lane gets one per interval × lanes).
-const SPAWN_INTERVAL := 0.15
+## Placeholder: seconds between enemies arriving in the same direction (each direction
+## spawns in parallel), ± SPAWN_JITTER so they don't march in lockstep. Was 0.15 s
+## overall, which landed whole waves at once.
+const SPAWN_INTERVAL := 0.8
+const SPAWN_JITTER := 0.3
+## How far from the edge hex's center an enemy can appear, in pixels.
+const SPAWN_SCATTER := 18.0

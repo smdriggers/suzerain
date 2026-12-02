@@ -51,7 +51,8 @@ var message := ""
 var message_time_left := 0.0
 
 var _spawn_queue: Array = []
-var _spawn_timer := 0.0
+## Seconds since the wave began (spawn entries come due by their "at").
+var _wave_clock := 0.0
 var _mouse_down := false
 var _dragging := false
 var _drag_start := Vector2.ZERO
@@ -71,7 +72,8 @@ func _ready() -> void:
 		var fits: bool = tile_troops(HexMap.HOME)[t] < tile_quota(HexMap.HOME)[t]
 		_spawn_friendly(t, home_castle, HexMap.HOME if fits else NO_ORIGIN)
 	money = Balance.START_MONEY
-	deck.draw(Balance.STARTING_HAND, false)
+	deck.hand_limit = hand_limit()
+	deck.fill(false)
 	hud.setup(self)
 	_begin_build_phase(true)
 
@@ -85,11 +87,10 @@ func _process(delta: float) -> void:
 			if build_time_left <= 0.0:
 				start_wave()
 		Phase.WAVE:
-			_spawn_timer -= delta
-			while _spawn_timer <= 0.0 and not _spawn_queue.is_empty():
+			_wave_clock += delta
+			while not _spawn_queue.is_empty() and _spawn_queue[0]["at"] <= _wave_clock:
 				var entry: Dictionary = _spawn_queue.pop_front()
 				spawn_enemy(entry["type"], entry["pos"])
-				_spawn_timer += Balance.SPAWN_INTERVAL
 			_tick_vassal_command(delta)
 			if _spawn_queue.is_empty() and enemies().is_empty():
 				_end_wave()
@@ -131,7 +132,7 @@ func _begin_build_phase(first := false) -> void:
 	notify("Build phase — wave %d is coming" % (wave + 1))
 	if not first:
 		deck.hand_limit = hand_limit()
-		_resolve_calamities(deck.draw(Balance.DRAWS_PER_PHASE))
+		_resolve_calamities(deck.fill())
 	state_changed.emit()
 
 
@@ -142,7 +143,7 @@ func start_wave() -> void:
 	phase = Phase.WAVE
 	selected_card = -1
 	_spawn_queue = Waves.build_spawn_queue(wave, hex_map)
-	_spawn_timer = 0.0
+	_wave_clock = 0.0
 	for lord in lords.values():
 		lord.command_time_left = 0.0 if lord.defiant else lord.command_duration()
 		if lord.defiant:
