@@ -5,10 +5,20 @@ extends Button
 const SIZE := Vector2(118, 150)
 const PARCHMENT := Color("e8dcc0")
 const INK := Color("2b2118")
+const KIND_COLORS := {
+	Card.Kind.EVENT: Color("3d6b8e"),
+	Card.Kind.CALAMITY: Color("8e2f2f"),
+	Card.Kind.IMPROVEMENT: Color("7a5a2e"),
+}
+const KIND_LABELS := {
+	Card.Kind.EVENT: "Event",
+	Card.Kind.CALAMITY: "Calamity",
+	Card.Kind.IMPROVEMENT: "Improvement",
+}
 const TRAIT_COLORS := {
 	"marshal": Color("8e3b3b"),
 	"castellan": Color("5a5f6b"),
-	"champion": Color("b0752a"),
+	"captain": Color("b0752a"),
 	"herald": Color("3b6e8e"),
 	"steward": Color("4d7a3d"),
 }
@@ -67,6 +77,13 @@ func _draw() -> void:
 	if card.kind == Card.Kind.LAND:
 		draw_rect(art, (Terrain.COLORS[card.terrain] as Color).darkened(1.0 - dim))
 		Terrain.draw_art(self, card.terrain, art.get_center(), 1.05, card.terrain * 31 + 5)
+	elif card.kind != Card.Kind.CHARACTER:
+		var kc: Color = KIND_COLORS[card.kind]
+		draw_rect(art, kc.darkened(0.25 + (1.0 - dim)))
+		draw_string(font, art.position + Vector2(0, 24), KIND_LABELS[card.kind], HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 13, PARCHMENT)
+		if card.kind == Card.Kind.IMPROVEMENT:
+			draw_string(font, art.position + Vector2(0, 46), "%dg, owner pays" % card.info()["cost"],
+				HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 11, PARCHMENT.darkened(0.15))
 	else:
 		var tc: Color = TRAIT_COLORS.get(card.trait_id, Color.GRAY)
 		draw_rect(art, tc.darkened(0.35 + (1.0 - dim)))
@@ -76,13 +93,15 @@ func _draw() -> void:
 	# Footer text
 	var y := art.end.y + 15.0
 	if card.kind == Card.Kind.LAND:
-		draw_string(font, Vector2(r.position.x + 8, y), "+%d troops" % Balance.TERRAIN_SUPPORT[card.terrain], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
+		draw_string(font, Vector2(r.position.x + 8, y), "Troops " + Card.quota_text(card.terrain), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
 		draw_string(font, Vector2(r.position.x + 8, y + 15), "+%d gold" % Balance.TERRAIN_MONEY[card.terrain], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
 		if card.terrain == Terrain.Type.MOUNTAINS:
 			draw_string(font, Vector2(r.position.x + 8, y + 30), "Blocks movement", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, INK.lightened(0.3))
 		else:
 			var unit_name := _favoured_unit(card.terrain)
 			draw_string(font, Vector2(r.position.x + 8, y + 30), "%s fight better" % unit_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, INK.lightened(0.3))
+	elif card.kind != Card.Kind.CHARACTER:
+		draw_multiline_string(font, Vector2(r.position.x + 8, y), card.face_text(), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 14, 11, 3, INK)
 	else:
 		draw_string(font, Vector2(r.position.x + 8, y), card.trait_id.capitalize(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
 		var desc: String = Balance.TRAITS[card.trait_id]
@@ -108,10 +127,17 @@ func _favoured_unit(terrain: int) -> String:
 
 func _tooltip() -> String:
 	if card.kind == Card.Kind.LAND:
-		return "%s land. Play on an open hex touching known land.\nIts owner gets +%d troop support and +%d gold per phase." % [
-			card.title(), Balance.TERRAIN_SUPPORT[card.terrain], Balance.TERRAIN_MONEY[card.terrain]]
-	return "%s — %s.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land to make them that lord's retainer." % [
-		card.character_name, Balance.TRAITS[card.trait_id]]
+		var q: Dictionary = Balance.TERRAIN_QUOTA[card.terrain]
+		return "%s land. Free. Play on an open hex touching known land.\nIts owner gets %d gold per phase, and it raises up to %d lights, %d heavies, %d knights." % [
+			card.title(), Balance.TERRAIN_MONEY[card.terrain],
+			q[Balance.UnitType.LIGHT], q[Balance.UnitType.HEAVY], q[Balance.UnitType.KNIGHT]]
+	if card.kind == Card.Kind.EVENT:
+		return "%s (event). %s" % [card.title(), card.description()]
+	if card.kind == Card.Kind.IMPROVEMENT:
+		return "%s (improvement, %d gold paid by the tile's owner — a lord pays from their own gold).\n%s\nOne improvement per tile." % [
+			card.title(), card.info()["cost"], card.description()]
+	return "%s — %s. Costs %d gold.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land: they become that lord's retainer and ride as a champion.\nIf the champion dies, the lord loses the trait." % [
+		card.character_name, Balance.TRAITS[card.trait_id], Balance.CHARACTER_CARD_COST]
 
 
 func _round_rect(r: Rect2, col: Color) -> void:

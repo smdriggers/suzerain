@@ -1,6 +1,6 @@
 class_name Castle
 extends Node2D
-## A castle on a hex. Soldiers are bound to a castle; knights train here over several phases.
+## A castle on a hex. Soldiers are bound to a castle; new troops from land report to one.
 
 signal fallen(castle: Castle)
 
@@ -14,8 +14,6 @@ var max_hp := 200.0
 var hp := 200.0
 var color := Color.WHITE
 var alive := true
-## Queue of {"type": int, "phases_left": int}.
-var training: Array = []
 var game: Game
 
 var _shot_timer := 0.0

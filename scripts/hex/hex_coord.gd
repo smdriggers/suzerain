@@ -19,6 +19,7 @@ static func neighbors(hex: Vector2i) -> Array[Vector2i]:
 
 static func distance(a: Vector2i, b: Vector2i) -> int:
 	var d := a - b
+	@warning_ignore("integer_division")
 	return (absi(d.x) + absi(d.x + d.y) + absi(d.y)) / 2
 
 

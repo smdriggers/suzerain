@@ -14,8 +14,12 @@ func _run() -> void:
 	root.add_child(game)
 	await process_frame
 	game.debug_test_layout()
-	game.recruit(game.home_castle, Balance.UnitType.HEAVY)
-	game.recruit(game.home_castle, Balance.UnitType.LIGHT)
+	# Show the newer pieces: a champion, an improvement, and event/improvement cards.
+	var lord: Lord = game.lords.values()[0]
+	game._add_retainer(lord, Card.character("Brenna", "castellan"))
+	game._build_improvement("church", Vector2i(1, 0))
+	game.deck.hand[0] = Card.of_kind(Card.Kind.EVENT, "aid")
+	game.deck.hand[1] = Card.of_kind(Card.Kind.IMPROVEMENT, "reliquary")
 	game.debug_overlay = true
 	game._select_hex(HexMap.HOME, true)
 	game.start_wave()

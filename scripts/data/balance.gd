@@ -3,53 +3,88 @@ extends RefCounted
 ## Every tunable number in one place. All values are placeholders — tune freely.
 ## Items marked OPEN correspond to undecided questions in docs/DESIGN.md.
 
-enum UnitType { LIGHT, HEAVY, KNIGHT }
+enum UnitType { LIGHT, HEAVY, KNIGHT, CHAMPION }
+## The types land trains (champions come only from retainers).
+const TROOP_TYPES := [UnitType.LIGHT, UnitType.HEAVY, UnitType.KNIGHT]
 
 # --- Map ---------------------------------------------------------------------
 const MAP_RADIUS := 8
 const HEX_SIZE := 40.0
 
 # --- Terrain yields (per tile, paid to the tile's owner) ---------------------
-const TERRAIN_SUPPORT := {
-	Terrain.Type.PLAINS: 2,
-	Terrain.Type.HILLS: 1,
-	Terrain.Type.WOODS: 3,
-	Terrain.Type.MOUNTAINS: 0,
-}
+## Placeholder, spread wider so where you expand matters: hills and mountains are
+## rich, woods poor.
 const TERRAIN_MONEY := {
-	Terrain.Type.PLAINS: 5,
-	Terrain.Type.HILLS: 8,
-	Terrain.Type.WOODS: 3,
-	Terrain.Type.MOUNTAINS: 4,
+	Terrain.Type.PLAINS: 4,
+	Terrain.Type.HILLS: 10,
+	Terrain.Type.WOODS: 2,
+	Terrain.Type.MOUNTAINS: 8,
+}
+## Placeholder: movement speed multiplier by the hex a unit is on (fog is 1.0).
+## Open plains are fast, so knights shine there; woods and hills are slow going.
+const TERRAIN_SPEED := {
+	Terrain.Type.PLAINS: 1.2,
+	Terrain.Type.HILLS: 0.75,
+	Terrain.Type.WOODS: 0.7,
+	Terrain.Type.MOUNTAINS: 1.0,
 }
 
+# --- Troops from land ---------------------------------------------------------
+## DECIDED: troops come from land, not gold. Each owned tile trains toward its own
+## per-type quota, one timer per type. DECIDED: the default quotas below;
+## lights always get more than one slot per tile.
+const TERRAIN_QUOTA := {
+	Terrain.Type.PLAINS: {UnitType.LIGHT: 8, UnitType.HEAVY: 4, UnitType.KNIGHT: 2},
+	Terrain.Type.HILLS: {UnitType.LIGHT: 4, UnitType.HEAVY: 4, UnitType.KNIGHT: 1},
+	Terrain.Type.WOODS: {UnitType.LIGHT: 8, UnitType.HEAVY: 2, UnitType.KNIGHT: 1},
+	Terrain.Type.MOUNTAINS: {UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
+}
+## Placeholder: each castle level above 1 adds this quota to the castle's own tile
+## (replaces the old castle troop-support bonus).
+const CASTLE_QUOTA_PER_LEVEL := {UnitType.LIGHT: 1, UnitType.HEAVY: 1, UnitType.KNIGHT: 0}
+## DECIDED: a Marshal adds one lance (1 knight, 2 heavies, 4 lights) to the lord's
+## quotas. Placeholder: the lance is trained by the lord's castle tile.
+const LANCE := {UnitType.LIGHT: 4, UnitType.HEAVY: 2, UnitType.KNIGHT: 1}
+
 # --- Units -------------------------------------------------------------------
+## train_turns (DECIDED): one new soldier of that type per this many build phases,
+## per tile, while the tile is under quota. Every timer starts at a random point.
 const UNITS := {
 	UnitType.LIGHT: {
-		"name": "Light", "letter": "L", "cost": 8, "support": 1, "train_phases": 0,
+		"name": "Light", "letter": "L", "train_turns": 1,
 		"hp": 30.0, "attack": 5.0, "cooldown": 1.0, "speed": 70.0,
 		"terrain": Terrain.Type.WOODS,
 	},
 	UnitType.HEAVY: {
-		"name": "Heavy", "letter": "H", "cost": 14, "support": 1, "train_phases": 0,
+		"name": "Heavy", "letter": "H", "train_turns": 2,
 		"hp": 55.0, "attack": 6.0, "cooldown": 1.2, "speed": 50.0,
 		"terrain": Terrain.Type.HILLS,
 	},
-	# OPEN: knight recovery. Placeholder: knights take 2 build phases to train.
+	# DECIDED: knights deal 4x a light's damage (20 per second). OPEN: HP, attack and
+	# cooldown; placeholder keeps the old HP and cooldown and sets attack to match.
 	UnitType.KNIGHT: {
-		"name": "Knight", "letter": "K", "cost": 30, "support": 2, "train_phases": 2,
-		"hp": 65.0, "attack": 11.0, "cooldown": 1.1, "speed": 85.0,
+		"name": "Knight", "letter": "K", "train_turns": 3,
+		"hp": 65.0, "attack": 22.0, "cooldown": 1.1, "speed": 85.0,
 		"terrain": Terrain.Type.PLAINS,
 	},
+	# DECIDED: every retainer takes the field as a champion with their lord's troops.
+	# If the champion dies, the lord loses that retainer's trait. Stats are placeholders.
+	UnitType.CHAMPION: {
+		"name": "Champion", "letter": "C", "train_turns": 0,
+		"hp": 180.0, "attack": 14.0, "cooldown": 1.0, "speed": 75.0,
+		"terrain": -1,
+	},
 }
-## Attacker type -> the type it has the counter bonus against.
+## Attacker type -> the type it has the counter bonus against (-1: none).
 const BEATS := {
 	UnitType.LIGHT: UnitType.HEAVY,
 	UnitType.HEAVY: UnitType.KNIGHT,
 	UnitType.KNIGHT: UnitType.LIGHT,
+	UnitType.CHAMPION: -1,
 }
 const COUNTER_MULT := 1.5
-const TERRAIN_MULT := 1.3
+## Favoured-terrain damage bonus (raised from 1.3 so terrain matters more).
+const TERRAIN_MULT := 1.5
 const ENEMY_STAT_MULT := 1.0
 
 const UNIT_RADIUS := 8.0
@@ -58,13 +93,24 @@ const ATTACK_RANGE := 20.0
 const ENEMY_ENGAGE_RANGE := 70.0
 ## OPEN: response radius. Player troops respond to spotted enemies within this many hexes of their castle.
 const RESPONSE_RADIUS := 4
+## DECIDED: vassals chase at most this many hexes beyond their lord's land.
+const VASSAL_LEASH_HEXES := 1
 ## When directed, troops look for targets within this many pixels of the order point.
 const ORDER_TARGET_RADIUS := 120.0
 const RETARGET_INTERVAL := 0.3
 
 # --- Economy & castles -------------------------------------------------------
 const START_MONEY := 80
+## OPEN: the home tile's starting garrison. Placeholder: the prototype's 2 lights, 1 heavy.
 const STARTING_TROOPS := [UnitType.LIGHT, UnitType.LIGHT, UnitType.HEAVY]
+## OPEN: gold costs. Placeholders. Land cards are free (DECIDED).
+const CLAIM_COST := 5
+const GRANT_COST := 5
+const RELEASE_COST := 0
+## Character cards cost gold whether played as a lord or as a retainer.
+const CHARACTER_CARD_COST := 15
+## DECIDED: discard a card in the build phase to draw a replacement, for gold.
+const DISCARD_COST := 5
 ## OPEN: ownership cap growth. Placeholder: base cap, +N per extra player castle.
 const PLAYER_TILE_CAP := 9
 const CAP_PER_EXTRA_CASTLE := 3
@@ -76,7 +122,6 @@ const CASTLE_BUILD_COST := 45
 const CASTLE_UPGRADE_COST := 50
 const CASTLE_MAX_LEVEL := 3
 const CASTLE_HP_PER_LEVEL := 100.0
-const CASTLE_SUPPORT_PER_LEVEL := 2
 ## Fraction of max HP castles repair at the start of each build phase.
 const CASTLE_REPAIR_PER_PHASE := 0.25
 ## Placeholder: castles shoot the nearest spotted enemy in range (not in the design yet).
@@ -89,29 +134,29 @@ const CASTLE_ATTACK_RANGE := 110.0
 const CASTLE_DAMAGE_TAKEN_MULT := 0.5
 
 # --- Lords -------------------------------------------------------------------
-## OPEN: how lords raise troops. Placeholder: lords spend their own land's gold
-## automatically, up to their support cap.
+## DECIDED: lords raise troops from their land exactly like you. Their gold pays for
+## improvements on their land, church tithes there, and aids. OPEN: starting gold.
 const LORD_START_GOLD := 30
-## DECIDED: most vassals drift toward 1 knight : 2 heavies : 4 lights. Each lord
-## copies this on creation, so individual lords can be given a different mix later.
-const LORD_TROOP_RATIO := {UnitType.KNIGHT: 1, UnitType.HEAVY: 2, UnitType.LIGHT: 4}
+## DECIDED: a newly seated lord arrives with one light and one heavy from the castle
+## itself. Their castle tile's timers start at random points like any other tile.
+const LORD_STARTING_TROOPS := [UnitType.LIGHT, UnitType.HEAVY]
 ## OPEN: command time limit. Placeholder: seconds of direct command per lord per wave.
 const VASSAL_COMMAND_SECONDS := 12.0
 
 # --- Character traits (apply to the lord, whether from the lord or a retainer) -
 ## OPEN: retainer effects. Placeholder set.
 const TRAITS := {
-	"marshal": "+3 troop support",
+	"marshal": "+1 lance of troop quota (1 knight, 2 heavies, 4 lights)",
 	"castellan": "+100 castle HP",
-	"champion": "+20% troop attack",
+	"captain": "+20% troop attack",
 	"herald": "+8s of your command time",
-	"steward": "+4 gold per phase",
+	"steward": "Pays you 6 gold per phase",
 }
-const TRAIT_SUPPORT_BONUS := 3
 const TRAIT_CASTLE_HP := 100.0
 const TRAIT_ATTACK_BONUS := 0.2
 const TRAIT_COMMAND_BONUS := 8.0
-const TRAIT_INCOME_BONUS := 4
+## DECIDED: stewards pay you directly. Placeholder amount, per steward, per build phase.
+const STEWARD_PAYS_YOU := 6
 
 # --- Cards -------------------------------------------------------------------
 ## OPEN: draws per phase and hand limit.
@@ -125,13 +170,93 @@ const LAND_CARDS := {
 	Terrain.Type.MOUNTAINS: 4,
 }
 const CHARACTERS := [
-	["Aldric", "marshal"], ["Brenna", "castellan"], ["Cedric", "champion"],
+	["Aldric", "marshal"], ["Brenna", "castellan"], ["Cedric", "captain"],
 	["Dunstan", "herald"], ["Elowen", "steward"], ["Fulke", "marshal"],
-	["Gisela", "champion"], ["Hamon", "castellan"], ["Isolde", "steward"],
-	["Jory", "champion"],
+	["Gisela", "captain"], ["Hamon", "castellan"], ["Isolde", "steward"],
+	["Jory", "captain"],
 ]
+
+## DECIDED: event cards sit in your hand until played; calamities resolve the moment
+## they're drawn and are announced with their effect. Which cards, their effects and
+## counts are placeholders. "target": where the card is played.
+const EVENTS := {
+	"aid": {"name": "Aid", "count": 2, "target": "lord",
+		"short": "A lord pays you up to 30 gold.",
+		"text": "Play on a lord's land: they pay you an aid of up to 30 gold."},
+	"muster": {"name": "Muster", "count": 2, "target": "owned",
+		"short": "A tile trains 2 turns of troops now.",
+		"text": "Play on an owned tile: it trains two turns of troops at once."},
+	"harvest": {"name": "Good Harvest", "count": 2, "target": "any",
+		"short": "+3 gold per plains you own.",
+		"text": "Play anywhere: +3 gold for every plains tile you own."},
+	"fortify": {"name": "Fortify", "count": 1, "target": "castle",
+		"short": "Repair a castle fully, +50 HP.",
+		"text": "Play on a castle: fully repaired, +50 max HP."},
+}
+const AID_MAX := 30
+const MUSTER_TURNS := 2.0
+const HARVEST_PER_PLAINS := 3
+const FORTIFY_HP := 50.0
+
+const CALAMITIES := {
+	"pay_vassals": {"name": "Pay Your Vassals", "count": 2,
+		"short": "Pay each lord 10 gold.",
+		"text": "You pay each of your lords 10 gold."},
+	"defiance": {"name": "Defiant Vassal", "count": 2,
+		"short": "A lord ignores you next wave.",
+		"text": "A lord ignores your summons next wave: no command time."},
+	"desertion": {"name": "Desertion", "count": 1,
+		"short": "A tenth of your troops desert.",
+		"text": "A tenth of your own troops (at least one) desert."},
+}
+const PAY_VASSALS_EACH := 10
+const DESERTION_SHARE := 0.1
+
+## DECIDED: improvements are built by playing an improvement card on a tile; the
+## tile's owner pays (you on your land, a lord from their own gold). Placeholder:
+## one improvement per tile. "terrain": allowed terrains (empty = any passable).
+## OPEN: costs, tithe, and the exact size of every effect.
+const IMPROVEMENTS := {
+	"church": {"name": "Church", "count": 2, "cost": 20, "terrain": [],
+		"short": "Faster lights and heavies. 2g tithe.",
+		"text": "Lights and heavies here train 1.5× as fast. Owner pays a 2 gold tithe each phase."},
+	"agriculture": {"name": "Intensive Agriculture", "count": 2, "cost": 25, "terrain": [],
+		"short": "+1 knight slot.",
+		"text": "+1 knight quota on this tile."},
+	"smithy": {"name": "Smithy", "count": 1, "cost": 25, "terrain": [],
+		"short": "Heavies and knights +25% attack.",
+		"text": "Heavies and knights raised here get +25% attack."},
+	"armorer": {"name": "Armorer", "count": 1, "cost": 25, "terrain": [],
+		"short": "Heavies and knights +25% HP.",
+		"text": "Heavies and knights raised here get +25% HP."},
+	"mine": {"name": "Mine", "count": 2, "cost": 20, "terrain": [Terrain.Type.HILLS, Terrain.Type.MOUNTAINS],
+		"short": "+6 gold. Hills or mountains.",
+		"text": "+6 gold from this tile. Hills or mountains."},
+	"lumber_camp": {"name": "Lumber Camp", "count": 2, "cost": 15, "terrain": [Terrain.Type.WOODS],
+		"short": "+5 gold. Woods only.",
+		"text": "+5 gold from this tile. Woods only."},
+	"reliquary": {"name": "Reliquary", "count": 2, "cost": 20, "terrain": [],
+		"short": "No gold or troops here, ever. +1 hand size.",
+		"text": "This tile yields no gold and raises no troops, forever. While you own it, your hand holds one more card."},
+}
+## Placeholder: improvements' HP. Enemies passing within ENEMY_ENGAGE_RANGE attack
+## them (soldiers deal CASTLE_DAMAGE_TAKEN_MULT damage, as to castles); they repair
+## like castles each build phase. Destroyed improvements are gone.
+const IMPROVEMENT_HP := 80.0
+const CHURCH_TRAIN_MULT := 1.5
+const CHURCH_TITHE := 2
+const SMITHY_ATTACK_MULT := 1.25
+const ARMORER_HP_MULT := 1.25
+const MINE_GOLD := 6
+const LUMBER_CAMP_GOLD := 5
+## Placeholder: events cost nothing to play.
+const EVENT_CARD_COST := 0
 
 # --- Waves -------------------------------------------------------------------
 const WAVE_COUNT := 12
 const BUILD_PHASE_SECONDS := 45.0
-const SPAWN_INTERVAL := 0.35
+## Placeholder: how steeply waves grow (enemies = 2 + 2w + WAVE_GROWTH·w²). Was 1/24
+## when armies were bought with gold; retuned for land-raised armies.
+const WAVE_GROWTH := 0.3
+## Seconds between spawns (alternating directions, so each lane gets one per interval × lanes).
+const SPAWN_INTERVAL := 0.15

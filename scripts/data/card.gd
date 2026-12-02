@@ -1,13 +1,16 @@
 class_name Card
 extends RefCounted
-## A card in the deck: either a land tile or a character.
+## A card in the deck: land, a character, an event, a calamity, or an improvement.
+## Events and improvements are held and played; calamities resolve when drawn.
 
-enum Kind { LAND, CHARACTER }
+enum Kind { LAND, CHARACTER, EVENT, CALAMITY, IMPROVEMENT }
 
 var kind: int = Kind.LAND
 var terrain: int = Terrain.Type.PLAINS
 var character_name := ""
 var trait_id := ""
+## Key into Balance.EVENTS, CALAMITIES or IMPROVEMENTS.
+var effect_id := ""
 
 
 static func land(t: int) -> Card:
@@ -25,13 +28,63 @@ static func character(n: String, t: String) -> Card:
 	return c
 
 
+static func of_kind(k: int, id: String) -> Card:
+	var c := Card.new()
+	c.kind = k
+	c.effect_id = id
+	return c
+
+
+## The Balance table entry for an event, calamity or improvement card.
+func info() -> Dictionary:
+	match kind:
+		Kind.EVENT:
+			return Balance.EVENTS[effect_id]
+		Kind.CALAMITY:
+			return Balance.CALAMITIES[effect_id]
+		Kind.IMPROVEMENT:
+			return Balance.IMPROVEMENTS[effect_id]
+	return {}
+
+
 func title() -> String:
-	if kind == Kind.LAND:
-		return Terrain.NAMES[terrain]
-	return character_name
+	match kind:
+		Kind.LAND:
+			return Terrain.NAMES[terrain]
+		Kind.CHARACTER:
+			return character_name
+	return info()["name"]
 
 
 func description() -> String:
-	if kind == Kind.LAND:
-		return "+%d troops, +%dg" % [Balance.TERRAIN_SUPPORT[terrain], Balance.TERRAIN_MONEY[terrain]]
-	return "%s: %s" % [trait_id.capitalize(), Balance.TRAITS[trait_id]]
+	match kind:
+		Kind.LAND:
+			return "%s, +%dg" % [Card.quota_text(terrain), Balance.TERRAIN_MONEY[terrain]]
+		Kind.CHARACTER:
+			return "%s: %s" % [trait_id.capitalize(), Balance.TRAITS[trait_id]]
+	return info()["text"]
+
+
+## Short text for the card face (the full description is in the tooltip).
+func face_text() -> String:
+	return info().get("short", description())
+
+
+## Gold the player pays to play this card (improvements are paid by the tile's owner).
+func play_cost() -> int:
+	match kind:
+		Kind.CHARACTER:
+			return Balance.CHARACTER_CARD_COST
+		Kind.EVENT:
+			return Balance.EVENT_CARD_COST
+	return 0
+
+
+## A terrain's troop quota in short form, e.g. "2L 1H 1K" (or "no troops").
+static func quota_text(t: int) -> String:
+	var q: Dictionary = Balance.TERRAIN_QUOTA[t]
+	var parts: Array[String] = []
+	for u in Balance.TROOP_TYPES:
+		if q[u] > 0:
+			parts.append("%d%s" % [q[u], Balance.UNITS[u]["letter"]])
+	return " ".join(parts) if not parts.is_empty() else "none"

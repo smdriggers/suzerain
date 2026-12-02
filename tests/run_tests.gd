@@ -24,12 +24,14 @@ func _run() -> void:
 	_test_hex()
 	print("== waves")
 	_test_waves()
-	print("== vassal troop ratio")
-	_test_troop_ratio()
+	print("== deck")
+	_test_deck()
 	print("== pathing")
 	await _test_pathing()
 	print("== game")
 	await _test_game()
+	print("== spawn slots")
+	await _test_no_mountain_slots()
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -50,27 +52,39 @@ func _test_waves() -> void:
 	var total := 0
 	for d in w1:
 		total += w1[d].size()
-	check(total == 4, "wave 1 has 4 enemies")
+	check(total == Waves.size(1), "wave 1 has its full size")
+	check(Waves.size(12) > Waves.size(1), "waves grow")
 	var w12 := Waves.composition(12)
 	check(w12.size() == 4, "wave 12 comes from four directions")
 	for d in w12:
 		check(not w12[d].is_empty(), "wave 12 direction %s has enemies" % d)
 
 
-func _test_troop_ratio() -> void:
-	var ratio := Balance.LORD_TROOP_RATIO
-	var counts := {Balance.UnitType.KNIGHT: 0, Balance.UnitType.HEAVY: 0, Balance.UnitType.LIGHT: 0}
-	for i in 14:
-		var t: int = Game.types_by_need(counts, ratio)[0]
-		counts[t] += 1
-		if i == 6:
-			check(counts[Balance.UnitType.KNIGHT] == 1 and counts[Balance.UnitType.HEAVY] == 2 \
-				and counts[Balance.UnitType.LIGHT] == 4, "first 7 vassal recruits are 1:2:4")
-	check(counts[Balance.UnitType.KNIGHT] == 2 and counts[Balance.UnitType.HEAVY] == 4 \
-		and counts[Balance.UnitType.LIGHT] == 8, "first 14 vassal recruits are 2:4:8")
-	# Drift: a lord that lost its lights rebuilds lights first.
-	var skewed := {Balance.UnitType.KNIGHT: 1, Balance.UnitType.HEAVY: 2, Balance.UnitType.LIGHT: 0}
-	check(Game.types_by_need(skewed, ratio)[0] == Balance.UnitType.LIGHT, "lord missing lights recruits lights first")
+func _test_deck() -> void:
+	var deck := Deck.new()
+	var counts := {}
+	for c in deck.draw_pile:
+		counts[c.kind] = counts.get(c.kind, 0) + 1
+	var want := func(table: Dictionary) -> int:
+		var n := 0
+		for id in table:
+			n += table[id]["count"]
+		return n
+	check(counts.get(Card.Kind.EVENT, 0) == want.call(Balance.EVENTS), "deck holds the event cards")
+	check(counts.get(Card.Kind.CALAMITY, 0) == want.call(Balance.CALAMITIES), "deck holds the calamity cards")
+	check(counts.get(Card.Kind.IMPROVEMENT, 0) == want.call(Balance.IMPROVEMENTS), "deck holds the improvement cards")
+	check(Balance.IMPROVEMENTS.has("reliquary"), "reliquary is an improvement")
+	# Opening hand never contains a calamity.
+	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
+	var none := deck.draw(1, false)
+	check(none.is_empty() and deck.hand.size() == 1 and deck.hand[0].kind != Card.Kind.CALAMITY, "opening draws skip calamities")
+	# Later, a calamity is resolved, not held.
+	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
+	var drawn := deck.draw(1)
+	check(drawn.size() == 1 and deck.hand.size() == 1 and deck.discard_pile.has(drawn[0]), "drawn calamities go to the discard pile for resolving")
+	var before := deck.hand[0]
+	deck.discard_and_draw(0)
+	check(deck.hand.size() == 1 and deck.discard_pile.has(before), "discard and draw swaps a card")
 
 
 func _test_pathing() -> void:
@@ -111,6 +125,15 @@ func _test_game() -> void:
 	check(game.deck.hand.size() == Balance.STARTING_HAND, "starting hand")
 	check(game.friendlies().size() == Balance.STARTING_TROOPS.size(), "starting troops")
 	check(game.home_castle != null and game.home_castle.alive, "home castle exists")
+	var home_raised := game.tile_troops(HexMap.HOME)
+	var home_q := game.tile_quota(HexMap.HOME)
+	var within := true
+	for t in home_q:
+		within = within and home_raised[t] <= home_q[t]
+	check(within and home_raised[Balance.UnitType.LIGHT] == 2, "starting garrison fills the home tile's quota, never past it")
+	for t in Balance.TERRAIN_QUOTA:
+		if Terrain.is_passable(t):
+			check(Balance.TERRAIN_QUOTA[t][Balance.UnitType.LIGHT] > 1, "%s has more than one light slot" % Terrain.NAMES[t])
 
 	# --- Land cards
 	_set_hand(game, [Card.land(Terrain.Type.PLAINS), Card.land(Terrain.Type.WOODS)])
@@ -118,6 +141,15 @@ func _test_game() -> void:
 	check(game.play_card(0, Vector2i(1, 0)), "place land next to home")
 	check(game.hex_map.is_placed(Vector2i(1, 0)), "tile placed")
 	check(game.hex_map.owner_of(Vector2i(1, 0)) == HexMap.NO_OWNER, "new land starts unowned")
+	var gold := game.money
+	_set_hand(game, [Card.character("Pricey", "steward")])
+	game.money = Balance.CHARACTER_CARD_COST - 1
+	check(game.can_seat_lord(Vector2i(1, 0)) and not game.card_valid_at(0, Vector2i(1, 0)),
+		"characters can't be played without the gold")
+	game.money = gold
+	game.claim(Vector2i(1, 0))
+	check(game.money == gold - Balance.CLAIM_COST, "claiming costs gold")
+	game.money = 1000
 
 	# --- Ownership cap
 	for h in HexCoord.in_radius(HexMap.HOME, 2):
@@ -134,11 +166,19 @@ func _test_game() -> void:
 			lord_hex = h
 			break
 	_set_hand(game, [Card.character("Tester", "marshal"), Card.character("Helper", "castellan")])
+	gold = game.money
 	check(game.play_card(0, lord_hex), "seat a lord")
+	check(game.money == gold - Balance.CHARACTER_CARD_COST, "seating a lord costs gold")
 	check(game.lords.size() == 1, "lord created")
 	var lord: Lord = game.lords.values()[0]
 	check(game.castle_at(lord_hex) != null and game.castle_at(lord_hex).owner_id == lord.id, "lord has a castle")
-	check(game.units_of(lord.id).size() > 0, "lord recruited troops")
+	var arrived := game.units_of(lord.id)
+	check(arrived.size() == 2 and arrived[0].type != arrived[1].type, "lord arrives with one light and one heavy")
+	var base_q: Dictionary = Balance.TERRAIN_QUOTA[game.hex_map.terrain_at(lord_hex)]
+	var lord_q := game.tile_quota(lord_hex)
+	check(lord_q[Balance.UnitType.KNIGHT] == base_q[Balance.UnitType.KNIGHT] + 1
+		and lord_q[Balance.UnitType.HEAVY] == base_q[Balance.UnitType.HEAVY] + 2
+		and lord_q[Balance.UnitType.LIGHT] == base_q[Balance.UnitType.LIGHT] + 4, "a Marshal adds one 1:2:4 lance")
 	var hp_before := lord.castle.max_hp
 	check(game.play_card(0, lord_hex), "add a retainer")
 	check(lord.retainers.size() == 1, "retainer recorded")
@@ -152,36 +192,214 @@ func _test_game() -> void:
 		game.grant(grant_hex, lord)
 		check(game.hex_map.owner_of(grant_hex) == lord.id, "grant land to lord")
 
-	# --- Recruiting & knight training
-	game.money = 1000
-	check(game.can_recruit(game.home_castle, Balance.UnitType.KNIGHT), "can recruit a knight")
-	var knights_before := _count(game, HexMap.PLAYER, Balance.UnitType.KNIGHT)
-	game.recruit(game.home_castle, Balance.UnitType.KNIGHT)
-	check(game.home_castle.training.size() == 1, "knight is in training")
-	game._begin_build_phase()
-	check(_count(game, HexMap.PLAYER, Balance.UnitType.KNIGHT) == knights_before, "knight not ready after 1 phase")
-	game._begin_build_phase()
-	check(_count(game, HexMap.PLAYER, Balance.UnitType.KNIGHT) == knights_before + 1, "knight ready after 2 phases")
-	while game.can_recruit(game.home_castle, Balance.UnitType.HEAVY):
-		game.recruit(game.home_castle, Balance.UnitType.HEAVY)
-	check(game.support_used(HexMap.PLAYER) <= game.support_cap(HexMap.PLAYER), "recruiting respects support cap")
+	# --- Troops from land: per-tile quotas and timers
+	var L := Balance.UnitType.LIGHT
+	var H := Balance.UnitType.HEAVY
+	var K := Balance.UnitType.KNIGHT
+	var farm := Vector2i(1, 0)  # a plains tile you claimed above
+	check(game.hex_map.owner_of(farm) == HexMap.PLAYER, "test tile is yours")
+	var progress := game.tile_progress(farm)
+	for t in progress:
+		check(progress[t] >= 0.0 and progress[t] < Balance.UNITS[t]["train_turns"], "%s timer starts inside its interval" % Balance.UNITS[t]["name"])
+		progress[t] = 0.0
+	var q := game.tile_quota(farm)
+	game._train_tile(farm, 1.0)
+	var raised := game.tile_troops(farm)
+	check(raised[L] == 1 and raised[H] == 0 and raised[K] == 0, "turn 1: one light")
+	game._train_tile(farm, 1.0)
+	raised = game.tile_troops(farm)
+	check(raised[L] == mini(2, q[L]) and raised[H] == mini(1, q[H]) and raised[K] == 0, "turn 2: a heavy joins")
+	game._train_tile(farm, 1.0)
+	raised = game.tile_troops(farm)
+	check(raised[K] == mini(1, q[K]), "turn 3: a knight joins")
+	for i in 5:
+		game._train_tile(farm, 1.0)
+	raised = game.tile_troops(farm)
+	check(raised[L] == q[L] and raised[H] == q[H] and raised[K] == q[K], "training stops at quota")
+	check(game.tile_progress(farm)[L] == 0.0, "timers idle at quota")
+	for u in game.units_of(HexMap.PLAYER):
+		if u.origin_hex == farm and u.type == L:
+			u.die()
+			break
+	game._train_tile(farm, 1.0)
+	check(game.tile_troops(farm)[L] == q[L], "losses are replaced")
+	var totals := game.troop_totals(HexMap.PLAYER)
+	check(totals.x == game.units_of(HexMap.PLAYER).size() and totals.y > 0, "troop totals")
 
 	# --- Combat math
-	var f := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle)
+	var f := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle, Game.NO_ORIGIN)
 	var e := game.spawn_enemy(Balance.UnitType.HEAVY, game.home_castle.position)
 	f.position = game.home_castle.position
 	check(is_equal_approx(Combat.damage(f, e, game.hex_map), 5.0 * Balance.COUNTER_MULT), "light beats heavy")
 	check(is_equal_approx(Combat.damage(e, f, game.hex_map), 6.0), "heavy has no bonus vs light")
 	var k := game.spawn_enemy(Balance.UnitType.KNIGHT, game.home_castle.position)
-	check(is_equal_approx(Combat.damage(k, f, game.hex_map), 11.0 * Balance.COUNTER_MULT * Balance.TERRAIN_MULT),
+	check(is_equal_approx(Combat.damage(k, f, game.hex_map), Balance.UNITS[K]["attack"] * Balance.COUNTER_MULT * Balance.TERRAIN_MULT),
 		"knight beats light, with plains bonus from the defender's hex")
+	var dps := func(t: int) -> float: return Balance.UNITS[t]["attack"] / Balance.UNITS[t]["cooldown"]
+	check(is_equal_approx(dps.call(K), 4.0 * dps.call(L)), "knights deal 4x a light's damage")
 	f.die()
 	e.die()
 	k.die()
 
+	# --- Vassal leash
+	var vassal: Unit = game.units_of(lord.id)[0]
+	var lord_tile: Vector2i = game.hex_map.tiles_owned_by(lord.id)[0]
+	var on_land := game.spawn_enemy(L, game.hex_map.hex_center(lord_tile))
+	on_land.spotted = true
+	check(vassal._wants_target(on_land), "vassals fight enemies on their lord's land")
+	var far_hex := Vector2i.ZERO
+	for h in HexCoord.in_radius(HexMap.HOME, Balance.MAP_RADIUS):
+		if not game.hex_map.near_land_of(h, lord.id, 2):
+			far_hex = h
+			break
+	var far := game.spawn_enemy(L, game.hex_map.hex_center(far_hex))
+	far.spotted = true
+	check(not vassal._wants_target(far), "vassals ignore enemies away from their land")
+	vassal.target = far
+	check(not vassal._wants_target(far), "vassals don't chase beyond the leash")
+	vassal.target = null
+	on_land.die()
+	far.die()
+
+	# --- Champions
+	var champs: Array = []
+	for u in game.units_of(lord.id):
+		if u.type == Balance.UnitType.CHAMPION:
+			champs.append(u)
+	check(champs.size() == 1 and champs[0].champion_card == lord.retainers[0], "a retainer takes the field as a champion")
+	var hp_with := lord.castle.max_hp
+	champs[0].die()
+	check(lord.retainers.is_empty(), "a dead champion's retainer leaves")
+	check(lord.castle.max_hp == hp_with - Balance.TRAIT_CASTLE_HP, "and their trait is lost")
+
+	# --- Stewards pay you
+	var base_income := game.income(HexMap.PLAYER)
+	_set_hand(game, [Card.character("Purse", "steward")])
+	game.play_card(0, lord_hex)
+	check(game.income(HexMap.PLAYER) == base_income + Balance.STEWARD_PAYS_YOU, "a steward pays you directly")
+
+	# --- Discard for a new card
+	_set_hand(game, [Card.land(Terrain.Type.WOODS)])
+	game.deck.draw_pile.append(Card.land(Terrain.Type.HILLS))
+	gold = game.money
+	game.discard_card(0)
+	check(game.money == gold - Balance.DISCARD_COST and game.deck.hand.size() == 1
+		and game.deck.hand[0].terrain == Terrain.Type.HILLS, "discarding costs gold and draws a replacement")
+
+	# --- Events
+	lord.gold = 50
+	gold = game.money
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "aid")])
+	check(not game.card_valid_at(0, farm), "aid needs a lord's land")
+	check(game.play_card(0, lord_hex), "play aid on a lord")
+	check(game.money == gold + Balance.AID_MAX and lord.gold == 50 - Balance.AID_MAX, "aid moves the lord's gold to you")
+	var plains_owned := 0
+	for h in game.hex_map.tiles_owned_by(HexMap.PLAYER):
+		if game.hex_map.terrain_at(h) == Terrain.Type.PLAINS:
+			plains_owned += 1
+	gold = game.money
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "harvest")])
+	game.play_card(0, farm)
+	check(game.money == gold + plains_owned * Balance.HARVEST_PER_PLAINS, "harvest pays per plains you own")
+	game.home_castle.hp -= 100.0
+	var home_max := game.home_castle.max_hp
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "fortify")])
+	game.play_card(0, HexMap.HOME)
+	check(game.home_castle.max_hp == home_max + Balance.FORTIFY_HP and game.home_castle.hp == game.home_castle.max_hp, "fortify repairs and strengthens")
+
+	# --- Calamities
+	gold = game.money
+	var lord_gold := lord.gold
+	game._resolve_calamity("pay_vassals")
+	check(game.money == gold - Balance.PAY_VASSALS_EACH and lord.gold == lord_gold + Balance.PAY_VASSALS_EACH, "pay your vassals")
+	game._resolve_calamity("defiance")
+	check(lord.defiant, "defiant vassal marks a lord")
+	var mine_before := game.units_of(HexMap.PLAYER).size()
+	game._resolve_calamity("desertion")
+	check(game.units_of(HexMap.PLAYER).size() < mine_before, "desertion costs you troops")
+
+	# --- Improvements
+	var hills := Vector2i.ZERO
+	for h in game.hex_map.tiles:
+		if game.hex_map.owner_of(h) == HexMap.NO_OWNER and not game.hex_map.is_placed(h + Vector2i(50, 50)):
+			game.hex_map.tiles[h] = Terrain.Type.HILLS
+			game.hex_map.set_tile_owner(h, HexMap.PLAYER)
+			hills = h
+			break
+	check(not game.can_improve("mine", farm), "no mines on plains")
+	check(game.can_improve("mine", hills), "mines on hills")
+	check(not game.can_improve("lumber_camp", hills), "lumber camps need woods")
+	gold = game.money
+	var hills_gold := game.tile_gold(hills)
+	_set_hand(game, [Card.of_kind(Card.Kind.IMPROVEMENT, "mine")])
+	check(game.play_card(0, hills), "build a mine")
+	check(game.money == gold - Balance.IMPROVEMENTS["mine"]["cost"], "you pay for improvements on your land")
+	check(game.tile_gold(hills) == hills_gold + Balance.MINE_GOLD, "mine adds gold")
+	check(not game.can_improve("church", hills), "one improvement per tile")
+	var limit := game.hand_limit()
+	_set_hand(game, [Card.of_kind(Card.Kind.IMPROVEMENT, "reliquary")])
+	game.play_card(0, farm)
+	check(game.tile_gold(farm) == 0, "a reliquary soaks up the tile's gold")
+	var soaked := game.tile_quota(farm)
+	check(soaked[L] == 0 and soaked[H] == 0 and soaked[K] == 0, "and its troops")
+	check(game.hand_limit() == limit + 1, "a reliquary adds a hand slot")
+	game.release(farm)
+	check(game.tile_gold(farm) == 0 and game.hand_limit() == limit, "the reliquary stays; the slot goes with the land")
+	var lord_plain := Vector2i(999, 999)
+	for h in game.hex_map.tiles_owned_by(lord.id):
+		if not game.improvements.has(h) and Terrain.is_passable(game.hex_map.terrain_at(h)):
+			lord_plain = h
+			break
+	lord.gold = 100
+	gold = game.money
+	var knights_q: int = game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT]
+	_set_hand(game, [Card.of_kind(Card.Kind.IMPROVEMENT, "agriculture")])
+	check(game.play_card(0, lord_plain), "improve a lord's land")
+	check(lord.gold == 100 - Balance.IMPROVEMENTS["agriculture"]["cost"] and game.money == gold, "the lord pays for their own land")
+	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "intensive agriculture adds a knight slot")
+	game.improvements[hills] = "smithy"
+	var smith_k := game._spawn_friendly(Balance.UnitType.KNIGHT, game.home_castle, hills)
+	check(is_equal_approx(smith_k.attack, Balance.UNITS[K]["attack"] * Balance.SMITHY_ATTACK_MULT), "smithy sharpens knights raised there")
+	smith_k.die()
+	game.improvements.erase(hills)
+
+	# --- Enemies wreck improvements
+	game._build_improvement("church", hills)
+	var imp: Improvement = game.improvement_nodes.get(hills)
+	check(imp != null and imp.alive, "an improvement stands on its tile")
+	var raider := game.spawn_enemy(L, imp.position + Vector2(25, 0))
+	check(raider._nearby_improvement() == imp, "enemies passing by go for improvements")
+	raider.target = imp
+	raider._strike()
+	check(imp.hp < imp.max_hp, "enemies damage improvements")
+	raider.die()
+	imp.take_damage(99999.0)
+	check(not game.improvements.has(hills) and not game.improvement_nodes.has(hills), "a destroyed improvement is gone")
+
+	# --- Posting troops in the build phase
+	check(game.phase == Game.Phase.BUILD, "still planning")
+	var post_hex := Vector2i(0, 1)
+	var mine_units: Array = game.units_of(HexMap.PLAYER).slice(0, 3)
+	game._set_selected_units(mine_units)
+	game._right_click(game.hex_map.hex_center(post_hex))
+	var all_posted := true
+	for u in mine_units:
+		all_posted = all_posted and u.post != Vector2.INF and game.hex_map.hex_at(u.post) == post_hex
+	check(all_posted, "your troops can be posted during planning")
+	var lord_unit: Unit = game.units_of(lord.id)[0]
+	game._set_selected_units([lord_unit])
+	game._right_click(game.hex_map.hex_center(post_hex))
+	check(lord_unit.post == Vector2.INF, "vassals can't be posted off their lord's land")
+	game._set_selected_units(mine_units)
+	game.clear_selected_orders()
+	check(mine_units[0].post == Vector2.INF, "X sends posted troops home")
+	game._set_selected_units([])
+
 	# --- A real wave
+	lord.defiant = true
 	game.start_wave()
 	check(game.phase == Game.Phase.WAVE, "wave started")
+	check(lord.command_time_left == 0.0 and not lord.defiant, "a defiant lord gives no command time that wave")
 	var frames := 0
 	while game.phase == Game.Phase.WAVE and frames < 60 * 300:
 		await physics_frame
@@ -225,6 +443,24 @@ func _test_game() -> void:
 	game.home_castle.take_damage(99999.0)
 	check(game.phase == Game.Phase.LOST, "losing the home castle loses the game")
 
+	game.queue_free()
+	await process_frame
+
+
+func _test_no_mountain_slots() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	# Ring the home castle with mountains, then fill it with a big garrison.
+	for h in HexCoord.neighbors(HexMap.HOME):
+		game.hex_map.tiles[h] = Terrain.Type.MOUNTAINS
+	var bad := 0
+	for i in 40:
+		var u := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle, HexMap.HOME)
+		if not game.hex_map.is_passable_at(u.position):
+			bad += 1
+	check(bad == 0, "no soldier is placed on a mountain")
 	game.queue_free()
 	await process_frame
 
