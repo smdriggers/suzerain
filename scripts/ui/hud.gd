@@ -167,6 +167,7 @@ func _inspect_hex(hex: Vector2i) -> void:
 	_inspector_title.text = Terrain.NAMES[terrain] + (" — Castle" if castle != null else "")
 	var lines: Array[String] = [
 		"Yields %d gold" % g.tile_gold(hex),
+		_level_line(hex),
 		"Owner: %s" % g.owner_name(tile_owner),
 		"",
 	]
@@ -202,11 +203,29 @@ func _inspect_hex(hex: Vector2i) -> void:
 			_add_action("Grant to %s (%dg)" % [lord.lord_name, Balance.GRANT_COST], g.grant.bind(hex, lord), g.can_grant(hex, lord))
 	elif tile_owner == HexMap.PLAYER:
 		if castle == null:
+			if g.hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL:
+				_add_action("Upgrade land to level %d (%dg)" % [g.hex_map.level_of(hex) + 1, Balance.TILE_UPGRADE_COST],
+					g.level_tile.bind(hex), g.can_level_tile(hex))
 			_add_action("Build castle (%dg)" % Balance.CASTLE_BUILD_COST, g.build_castle.bind(hex), g.can_build_castle(hex))
 			var release_text := "Release land" + (" (%dg)" % Balance.RELEASE_COST if Balance.RELEASE_COST > 0 else "")
 			_add_action(release_text, g.release.bind(hex), g.can_release(hex))
 		else:
 			_add_action("Upgrade castle (%dg)" % Balance.CASTLE_UPGRADE_COST, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
+
+
+## "Land level 2/3 (each level: +2 gold, +1 light)", or a note on castle tiles.
+func _level_line(hex: Vector2i) -> String:
+	var g := game
+	if g.castle_at(hex) != null:
+		return "Castle tile: upgrade the castle instead; no improvements"
+	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[g.hex_map.terrain_at(hex)]
+	var parts: Array[String] = []
+	if bonus["gold"] > 0:
+		parts.append("+%d gold" % bonus["gold"])
+	for t in Balance.TROOP_TYPES:
+		if bonus[t] > 0:
+			parts.append("+%d %s" % [bonus[t], (Balance.UNITS[t]["name"] as String).to_lower()])
+	return "Land level %d/%d (each level: %s)" % [g.hex_map.level_of(hex), Balance.TILE_MAX_LEVEL, ", ".join(parts)]
 
 
 ## Per type: troops this tile has raised for its owner / quota, and turns to the next one.

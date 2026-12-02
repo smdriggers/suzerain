@@ -351,7 +351,7 @@ func _test_game() -> void:
 	check(game.tile_gold(farm) == 0 and game.hand_limit() == limit, "the reliquary stays; the slot goes with the land")
 	var lord_plain := Vector2i(999, 999)
 	for h in game.hex_map.tiles_owned_by(lord.id):
-		if not game.improvements.has(h) and Terrain.is_passable(game.hex_map.terrain_at(h)):
+		if not game.improvements.has(h) and game.castle_at(h) == null and Terrain.is_passable(game.hex_map.terrain_at(h)):
 			lord_plain = h
 			break
 	lord.gold = 100
@@ -361,6 +361,34 @@ func _test_game() -> void:
 	check(game.play_card(0, lord_plain), "improve a lord's land")
 	check(lord.gold == 100 - Balance.IMPROVEMENTS["agriculture"]["cost"] and game.money == gold, "the lord pays for their own land")
 	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "intensive agriculture adds a knight slot")
+	# --- Land levels
+	var lvl_hex := Vector2i(999, 999)
+	for h in game.hex_map.tiles_owned_by(HexMap.PLAYER):
+		if game.castle_at(h) == null and not game.improvements.has(h) and game.hex_map.terrain_at(h) == Terrain.Type.PLAINS:
+			lvl_hex = h
+			break
+	check(game.hex_map.level_of(lvl_hex) == 1, "land starts at level 1")
+	check(not game.can_level_tile(HexMap.HOME), "castle tiles upgrade the castle, not the land")
+	check(not game.can_improve("church", HexMap.HOME), "no improvements on castle tiles")
+	var lvl_gold := game.tile_gold(lvl_hex)
+	var lvl_q := game.tile_quota(lvl_hex)
+	game.money = 100
+	game.level_tile(lvl_hex)
+	var plains_bonus: Dictionary = Balance.TILE_LEVEL_BONUS[Terrain.Type.PLAINS]
+	check(game.money == 100 - Balance.TILE_UPGRADE_COST and game.hex_map.level_of(lvl_hex) == 2, "upgrade land for gold")
+	check(game.tile_gold(lvl_hex) == lvl_gold + plains_bonus["gold"], "a level adds gold")
+	check(game.tile_quota(lvl_hex)[L] == lvl_q[L] + plains_bonus[L], "a level adds troop quota")
+	game.money = 0
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "drain_fields")])
+	check(not game.card_valid_at(0, hills), "a plains upgrade card needs plains")
+	check(game.play_card(0, lvl_hex) and game.hex_map.level_of(lvl_hex) == 3 and game.money == 0, "an upgrade card raises land for free")
+	check(not game.can_level_tile(lvl_hex, true), "land stops at max level")
+	var lvl_castle := game.home_castle.level
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "master_mason")])
+	if lvl_castle < Balance.CASTLE_MAX_LEVEL:
+		check(game.play_card(0, HexMap.HOME) and game.home_castle.level == lvl_castle + 1, "master mason upgrades a castle for free")
+	game.money = 200
+
 	game.improvements[hills] = "smithy"
 	var smith_k := game._spawn_friendly(Balance.UnitType.KNIGHT, game.home_castle, hills)
 	check(is_equal_approx(smith_k.attack, Balance.UNITS[K]["attack"] * Balance.SMITHY_ATTACK_MULT), "smithy sharpens knights raised there")

@@ -18,10 +18,12 @@ func _run() -> void:
 	var lord: Lord = game.lords.values()[0]
 	game._add_retainer(lord, Card.character("Brenna", "castellan"))
 	game._build_improvement("church", Vector2i(1, 0))
+	game.hex_map.levels[Vector2i(1, 0)] = 3
+	game.hex_map.levels[Vector2i(0, 1)] = 2
 	game.deck.hand[0] = Card.of_kind(Card.Kind.EVENT, "aid")
 	game.deck.hand[1] = Card.of_kind(Card.Kind.IMPROVEMENT, "reliquary")
 	game.debug_overlay = true
-	game._select_hex(HexMap.HOME, true)
+	game._select_hex(Vector2i(1, 0), true)
 	game.start_wave()
 	for i in 60 * 7:
 		await physics_frame

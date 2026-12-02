@@ -127,6 +127,14 @@ func _play_smart(game: Game) -> void:
 	var c: Castle = game.home_castle
 	if game.can_upgrade(c):
 		game.upgrade_castle(c)
+	# Spare gold raises the best land near home.
+	var owned := map.tiles_owned_by(HexMap.PLAYER)
+	owned.sort_custom(func(a, b): return _land_value(map, a) > _land_value(map, b))
+	for h in owned:
+		if game.money < 60:
+			break
+		if game.can_level_tile(h):
+			game.level_tile(h)
 
 
 ## Plays every card it can, claims land, builds a second castle when affordable.
@@ -163,6 +171,8 @@ static func _effect_score(game: Game, card: Card, h: Vector2i) -> float:
 			return 4.0 if mine else 2.0
 		"harvest":
 			return 2.0
+		"drain_fields", "terrace_hills", "coppice_woods", "sink_shaft", "master_mason":
+			return 4.0
 		"fortify":
 			var c := game.castle_at(h)
 			return 6.0 * (1.0 - c.hp / c.max_hp) + (1.0 if c.is_home else 0.0)

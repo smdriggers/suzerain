@@ -124,6 +124,17 @@ const CASTLE_BUILD_COST := 45
 const CASTLE_UPGRADE_COST := 50
 const CASTLE_MAX_LEVEL := 3
 const CASTLE_HP_PER_LEVEL := 100.0
+## DECIDED: every land tile (not castle tiles, which upgrade the castle instead) can be
+## raised from level 1 to TILE_MAX_LEVEL with gold from the tile panel, or for free with
+## an upgrade event card. Placeholder: cost, and what each level above 1 adds by terrain.
+const TILE_UPGRADE_COST := 25
+const TILE_MAX_LEVEL := 3
+const TILE_LEVEL_BONUS := {
+	Terrain.Type.PLAINS: {"gold": 2, UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
+	Terrain.Type.HILLS: {"gold": 2, UnitType.LIGHT: 0, UnitType.HEAVY: 1, UnitType.KNIGHT: 0},
+	Terrain.Type.WOODS: {"gold": 1, UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
+	Terrain.Type.MOUNTAINS: {"gold": 4, UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
+}
 ## Fraction of max HP castles repair at the start of each build phase.
 const CASTLE_REPAIR_PER_PHASE := 0.25
 ## Placeholder: castles shoot the nearest spotted enemy in range (not in the design yet).
@@ -164,17 +175,19 @@ const STEWARD_PAYS_YOU := 6
 ## Decided: the hand is drawn up to its limit at the start of every build phase,
 ## including the first (calamities drawn on the way don't take a slot).
 const HAND_LIMIT := 8
+## Decided (Dec 1): land is the most common card and characters are rare. Placeholder
+## counts: land was 10/7/7/4 (28), characters were 10. Land is now about 60% of the
+## deck and characters about 6%.
 const LAND_CARDS := {
-	Terrain.Type.PLAINS: 10,
-	Terrain.Type.HILLS: 7,
-	Terrain.Type.WOODS: 7,
-	Terrain.Type.MOUNTAINS: 4,
+	Terrain.Type.PLAINS: 18,
+	Terrain.Type.HILLS: 12,
+	Terrain.Type.WOODS: 12,
+	Terrain.Type.MOUNTAINS: 6,
 }
+## One character per trait.
 const CHARACTERS := [
 	["Aldric", "marshal"], ["Brenna", "castellan"], ["Cedric", "captain"],
-	["Dunstan", "herald"], ["Elowen", "steward"], ["Fulke", "marshal"],
-	["Gisela", "captain"], ["Hamon", "castellan"], ["Isolde", "steward"],
-	["Jory", "captain"],
+	["Dunstan", "herald"], ["Elowen", "steward"],
 ]
 
 ## DECIDED: event cards sit in your hand until played; calamities resolve the moment
@@ -193,6 +206,22 @@ const EVENTS := {
 	"fortify": {"name": "Fortify", "count": 1, "target": "castle",
 		"short": "Repair a castle fully, +50 HP.",
 		"text": "Play on a castle: fully repaired, +50 max HP."},
+	# Free upgrades (decided). Placeholder names and counts.
+	"drain_fields": {"name": "Drain the Fields", "count": 1, "target": "level", "terrain": Terrain.Type.PLAINS,
+		"short": "Upgrade a plains tile free.",
+		"text": "Play on a plains tile you own: it goes up a level for free."},
+	"terrace_hills": {"name": "Terrace the Hills", "count": 1, "target": "level", "terrain": Terrain.Type.HILLS,
+		"short": "Upgrade a hills tile free.",
+		"text": "Play on a hills tile you own: it goes up a level for free."},
+	"coppice_woods": {"name": "Coppice the Woods", "count": 1, "target": "level", "terrain": Terrain.Type.WOODS,
+		"short": "Upgrade a woods tile free.",
+		"text": "Play on a woods tile you own: it goes up a level for free."},
+	"sink_shaft": {"name": "Sink a Shaft", "count": 1, "target": "level", "terrain": Terrain.Type.MOUNTAINS,
+		"short": "Upgrade a mountain tile free.",
+		"text": "Play on a mountain tile you own: it goes up a level for free."},
+	"master_mason": {"name": "Master Mason", "count": 1, "target": "castle_level",
+		"short": "Upgrade one of your castles free.",
+		"text": "Play on one of your castles: it goes up a level for free."},
 }
 const AID_MAX := 30
 const MUSTER_TURNS := 2.0

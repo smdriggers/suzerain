@@ -5,7 +5,7 @@ extends Node2D
 
 signal destroyed(imp: Improvement)
 
-const RADIUS := 10.0
+const RADIUS := 13.0
 const BADGES := {
 	"church": "Ch", "agriculture": "Ag", "smithy": "Sm", "armorer": "Ar",
 	"mine": "Mi", "lumber_camp": "Lc", "reliquary": "Re",
@@ -45,9 +45,10 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var face := PARCHMENT.lerp(Color("ff8a6a"), 0.6) if _flash > 0.0 else PARCHMENT
-	draw_circle(Vector2.ZERO, 9.0, face)
-	draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 16, INK, 1.5)
-	draw_string(ThemeDB.fallback_font, Vector2(-9, 4), BADGES.get(id, "?"), HORIZONTAL_ALIGNMENT_CENTER, 18, 10, INK)
+	draw_circle(Vector2(1.5, 2.0), RADIUS, Color(0, 0, 0, 0.3))
+	draw_circle(Vector2.ZERO, RADIUS, face)
+	draw_arc(Vector2.ZERO, RADIUS, 0.0, TAU, 20, INK, 1.8)
+	draw_string(ThemeDB.fallback_font, Vector2(-RADIUS, 4.5), BADGES.get(id, "?"), HORIZONTAL_ALIGNMENT_CENTER, RADIUS * 2.0, 13, INK)
 	if hp < max_hp:
-		draw_rect(Rect2(-10, -15, 20, 3), Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(-10, -15, 20 * hp / max_hp, 3), Color("e0a040"))
+		draw_rect(Rect2(-13, -19, 26, 3), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(-13, -19, 26 * hp / max_hp, 3), Color("e0a040"))
