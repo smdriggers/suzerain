@@ -110,7 +110,8 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 
 - **Decided:** troop quotas cut to about a third of the first defaults (8/4/2, 4/4/1, 8/2/1) so each soldier matters. The split above is a placeholder: knights come only from plains (plus agriculture and a Marshal's lance). **Open:** money numbers. Possibly more terrain types. Current placeholders live in `scripts/data/balance.gd`.
 - **Decided:** Terrain matters more: a bigger favoured-unit bonus (+50%), movement speed by terrain (plains fast, woods and hills slow), and wider gold differences. Numbers are placeholders.
-- **Decided:** Improvements: church, intensive agriculture, smithy, armorer, mine (hills/mountains), lumber camp (woods), and the **reliquary** — the tile yields no gold and raises no troops, forever, but while you own it your hand holds one more card. Built by playing an improvement card on an owned tile; the owner pays.
+- **Decided:** Improvements: church, intensive agriculture, smithy, armorer, mine (hills/mountains), lumber camp (woods), and the **reliquary** — the tile yields no gold and raises no troops, forever, but while you own it your hand holds one more card. Built by playing an improvement card on an owned tile; the owner pays. An improvement sits in the middle of its tile. Castle tiles take no improvements, and a castle or new lord can't go on an improved tile.
+- **Decided:** Every land tile can be upgraded, like castles: level 1 to 3, bought from the tile panel with gold or for free with an upgrade event card. Castle tiles upgrade the castle instead. Levels stay with the tile when it changes hands and show as little houses spread across the tile: none at level 1, one at level 2, two at level 3.
 
 ## Prototype placeholders (not yet design decisions)
 
@@ -120,13 +121,14 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 |---|---|
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
 | Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
+| Land levels | 25 gold per level, your own land only, max level 3. Each level above 1 adds: plains +2g and +1 light; hills +2g and +1 heavy; woods +1g and +1 light; mountains +4g. A reliquary still zeroes the tile. |
 | Castle upgrade quota | Each castle level above 1 adds 1 light to its own tile (halved with the quota cut; was 1 light + 1 heavy). |
 | Where new troops appear | A lord's troops at the lord's castle; yours at your castle nearest the tile. |
 | Timers when land changes hands | Restart at a random point. |
 | Starting troops | Home: 2 lights, 1 heavy; any beyond the home tile's quota are never replaced. A new lord arrives with 1 light and 1 heavy (decided); the rest of their castle tile trains on random-start timers. |
 | Gold costs | Character card 15 (lord or retainer), Claim 5, Grant 5, Release free. Lords start with 30 gold, which has no use until improvements exist. |
 | Knight stats | HP 65, attack 22, cooldown 1.1 (20 damage/s = 4× a light). |
-| Events (held) | Aid ×2 (a lord pays you up to 30g), Muster ×2 (a tile trains 2 turns at once), Good Harvest ×2 (+3g per plains you own), Fortify ×1 (castle full repair, +50 max HP). Free to play. |
+| Events (held) | Aid ×2 (a lord pays you up to 30g), Muster ×2 (a tile trains 2 turns at once), Good Harvest ×2 (+3g per plains you own), Fortify ×1 (castle full repair, +50 max HP), and one free upgrade each: Drain the Fields (plains), Terrace the Hills (hills), Coppice the Woods (woods), Sink a Shaft (mountains), Master Mason (one of your castles). Free to play. |
 | Calamities (instant) | Pay Your Vassals ×2 (10g to each lord), Defiant Vassal ×2 (a random lord gives no command time next wave), Desertion ×1 (a tenth of your troops, at least one). |
 | Improvements | One per tile. Church 20g (lights/heavies train 1.5× faster; 2g tithe per phase), Intensive Agriculture 25g (+1 knight slot), Smithy 25g (+25% attack) and Armorer 25g (+25% HP) for heavies and knights raised on that tile, Mine 20g (+6g), Lumber Camp 15g (+5g), Reliquary 20g. Improvements stay with the tile when it changes hands. |
 | Discard | 5 gold per card swapped. |
@@ -136,6 +138,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Retainer effects | Marshal (+1 lance: 1 knight, 1 heavy, 2 lights of quota — halved with the quota cut, was 1/2/4 — trained by the lord's castle tile), Castellan (+100 castle HP), Captain (+20% attack — renamed from "Champion" so it isn't confused with champion units), Herald (+8s command time), Steward (pays you 6 gold per phase). A lord's own trait applies too. |
 | Vassal leash | Vassals fight enemies on their lord's land or attacking them, and drop the chase more than 1 hex from that land. |
 | Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |
+| Deck mix | 48 land (18 plains, 12 hills, 12 woods, 6 mountains), 5 characters (one per trait), 12 events, 5 calamities, 12 improvements: 82 cards. Land is the most common card, characters rare (decided); counts are placeholders. |
 | Draws | Hand refills to its limit (8, +1 per reliquary) every build phase, the first included. Discard reshuffles when the deck runs out. |
 | Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
 | Response radius | Player troops respond to spotted enemies within 4 hexes of their castle. |

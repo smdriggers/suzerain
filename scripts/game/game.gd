@@ -382,7 +382,8 @@ func income(owner_id: int) -> int:
 
 ## A tile's gold for its owner after improvements (can be negative with a church tithe).
 func tile_gold(hex: Vector2i) -> int:
-	var gold: int = Balance.TERRAIN_MONEY[hex_map.terrain_at(hex)]
+	var t := hex_map.terrain_at(hex)
+	var gold: int = Balance.TERRAIN_MONEY[t] + Balance.TILE_LEVEL_BONUS[t]["gold"] * (hex_map.level_of(hex) - 1)
 	match improvements.get(hex, ""):
 		"mine":
 			gold += Balance.MINE_GOLD
@@ -408,7 +409,15 @@ func hand_limit() -> int:
 
 ## How many of each type this tile can keep in the field for its owner.
 func tile_quota(hex: Vector2i) -> Dictionary:
-	var q: Dictionary = (Balance.TERRAIN_QUOTA[hex_map.terrain_at(hex)] as Dictionary).duplicate()
+	var terrain := hex_map.terrain_at(hex)
+	var q: Dictionary = (Balance.TERRAIN_QUOTA[terrain] as Dictionary).duplicate()
+	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[terrain]
+	for t in q:
+		q[t] += bonus[t] * (hex_map.level_of(hex) - 1)
+	if improvements.get(hex, "") == "reliquary":
+		# A reliquary soaks up the tile's troops as well as its gold.
+		for t in q:
+			q[t] = 0
 	var owner_id := hex_map.owner_of(hex)
 	if owner_id == HexMap.NO_OWNER:
 		return q
@@ -423,10 +432,6 @@ func tile_quota(hex: Vector2i) -> Dictionary:
 			q[t] += Balance.LANCE[t] * lances
 	if improvements.get(hex, "") == "agriculture":
 		q[Balance.UnitType.KNIGHT] += 1
-	if improvements.get(hex, "") == "reliquary":
-		# A reliquary soaks up the tile's troops as well as its gold.
-		for t in q:
-			q[t] = 0
 	return q
 
 
@@ -612,6 +617,11 @@ func _event_valid(id: String, hex: Vector2i) -> bool:
 			return hex_map.owner_of(hex) != HexMap.NO_OWNER and troop_castle_for(hex) != null
 		"castle":
 			return castle_at(hex) != null
+		"level":
+			return hex_map.terrain_at(hex) == Balance.EVENTS[id]["terrain"] and can_level_tile(hex, true)
+		"castle_level":
+			var c := castle_at(hex)
+			return c != null and can_upgrade(c, true)
 	return true
 
 
@@ -639,6 +649,13 @@ func _play_event(id: String, hex: Vector2i) -> void:
 			c.hp = c.max_hp
 			c.queue_redraw()
 			notify("Fortify: the castle is repaired and strengthened")
+		"master_mason":
+			_raise_castle(castle_at(hex))
+			notify("Master Mason: the castle rises a level")
+		_:
+			if Balance.EVENTS[id]["target"] == "level":
+				_raise_tile(hex)
+				notify("%s: the land rises to level %d" % [Balance.EVENTS[id]["name"], hex_map.level_of(hex)])
 	sfx.play_ui("coin")
 
 
@@ -687,7 +704,7 @@ func _resolve_calamity(id: String) -> void:
 ## Whether `id` can be built on this tile: owned, unimproved, allowed terrain, and the
 ## owner (you, or the lord from their own gold) can pay.
 func can_improve(id: String, hex: Vector2i) -> bool:
-	if phase != Phase.BUILD or not hex_map.is_placed(hex) or improvements.has(hex):
+	if phase != Phase.BUILD or not hex_map.is_placed(hex) or improvements.has(hex) or castle_at(hex) != null:
 		return false
 	var owner_id := hex_map.owner_of(hex)
 	if owner_id == HexMap.NO_OWNER:
@@ -720,7 +737,7 @@ func _build_improvement(id: String, hex: Vector2i) -> void:
 	var imp := Improvement.new()
 	imp.hex = hex
 	imp.id = id
-	imp.position = hex_map.hex_center(hex) + Vector2(0, hex_map.hex_size * 0.55)
+	imp.position = hex_map.hex_center(hex)
 	imp.destroyed.connect(_on_improvement_destroyed)
 	castle_layer.add_child(imp)
 	improvement_nodes[hex] = imp
@@ -734,7 +751,7 @@ func can_seat_lord(hex: Vector2i) -> bool:
 	return hex_map.is_placed(hex) \
 		and hex_map.owner_of(hex) == HexMap.NO_OWNER \
 		and Terrain.is_passable(hex_map.terrain_at(hex)) \
-		and castle_at(hex) == null
+		and castle_at(hex) == null and not improvements.has(hex)
 
 
 func lord_at(hex: Vector2i) -> Lord:
@@ -845,7 +862,7 @@ func grant(hex: Vector2i, lord: Lord) -> void:
 func can_build_castle(hex: Vector2i) -> bool:
 	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER \
 		and castle_at(hex) == null and Terrain.is_passable(hex_map.terrain_at(hex)) \
-		and money >= Balance.CASTLE_BUILD_COST
+		and not improvements.has(hex) and money >= Balance.CASTLE_BUILD_COST
 
 
 func build_castle(hex: Vector2i) -> void:
@@ -856,20 +873,46 @@ func build_castle(hex: Vector2i) -> void:
 		state_changed.emit()
 
 
-func can_upgrade(c: Castle) -> bool:
+## `free`: ignore the gold cost (an upgrade card is paying).
+func can_upgrade(c: Castle, free := false) -> bool:
 	return phase == Phase.BUILD and c.alive and c.owner_id == HexMap.PLAYER \
-		and c.level < Balance.CASTLE_MAX_LEVEL and money >= Balance.CASTLE_UPGRADE_COST
+		and c.level < Balance.CASTLE_MAX_LEVEL and (free or money >= Balance.CASTLE_UPGRADE_COST)
 
 
 func upgrade_castle(c: Castle) -> void:
 	if can_upgrade(c):
 		money -= Balance.CASTLE_UPGRADE_COST
-		c.level += 1
-		c.max_hp += Balance.CASTLE_HP_PER_LEVEL
-		c.hp += Balance.CASTLE_HP_PER_LEVEL
-		c.queue_redraw()
+		_raise_castle(c)
 		sfx.play_ui("coin")
 		state_changed.emit()
+
+
+func _raise_castle(c: Castle) -> void:
+	c.level += 1
+	c.max_hp += Balance.CASTLE_HP_PER_LEVEL
+	c.hp += Balance.CASTLE_HP_PER_LEVEL
+	c.queue_redraw()
+
+
+## Your own land, below max level, without a castle (castle tiles upgrade the castle).
+func can_level_tile(hex: Vector2i, free := false) -> bool:
+	return phase == Phase.BUILD and hex_map.is_placed(hex) \
+		and hex_map.owner_of(hex) == HexMap.PLAYER and castle_at(hex) == null \
+		and hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL \
+		and (free or money >= Balance.TILE_UPGRADE_COST)
+
+
+func level_tile(hex: Vector2i) -> void:
+	if can_level_tile(hex):
+		money -= Balance.TILE_UPGRADE_COST
+		_raise_tile(hex)
+		sfx.play_ui("coin")
+		state_changed.emit()
+
+
+func _raise_tile(hex: Vector2i) -> void:
+	hex_map.levels[hex] = hex_map.level_of(hex) + 1
+	hex_map.queue_redraw()
 
 
 func _on_improvement_destroyed(imp: Improvement) -> void:

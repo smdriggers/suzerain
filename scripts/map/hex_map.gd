@@ -27,6 +27,9 @@ var tiles: Dictionary = {}
 var owners: Dictionary = {}
 ## owner id -> Color
 var owner_colors: Dictionary = {}
+## Vector2i -> tile level (absent = 1). Raised with gold or upgrade cards; kept when
+## the tile changes hands.
+var levels: Dictionary = {}
 
 var hover_hex := Vector2i.ZERO
 var hover_state: int = Hover.NONE
@@ -193,10 +196,42 @@ func _draw() -> void:
 			var tile_owner := owner_of(hex)
 			if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
 				draw_polyline(_closed(inner, center), owner_colors[tile_owner], 3.0)
+			_draw_level_houses(hex, level_of(hex), center)
 	if hover_state != Hover.NONE and is_in_bounds(hover_hex):
 		draw_polyline(_closed(outline, hex_center(hover_hex)), HOVER_COLORS[hover_state], 2.5)
 	if has_selection:
 		draw_polyline(_closed(HexCoord.corners(hex_size + 2.0), hex_center(selected_hex)), Color.WHITE, 3.0)
+
+
+func level_of(hex: Vector2i) -> int:
+	return levels.get(hex, 1)
+
+
+## A little house per level above 1 (none at level 1), spread across the tile: on
+## opposite sides of the middle (where an improvement sits), turned a little per tile.
+func _draw_level_houses(hex: Vector2i, level: int, center: Vector2) -> void:
+	var turn := float(absi(hash(hex)) % 360) * PI / 180.0
+	for i in level - 1:
+		var dir := Vector2.RIGHT.rotated(turn + i * PI)
+		_draw_house(center + Vector2(dir.x * 0.58, dir.y * 0.46) * hex_size + Vector2(0, 5))
+
+
+## A cottage: wall, roof, door. `p` is the middle of its floor line.
+func _draw_house(p: Vector2) -> void:
+	var s := hex_size / 40.0
+	var ink := Color("2b2118")
+	var wall := PackedVector2Array([p + Vector2(-6, 0) * s, p + Vector2(6, 0) * s, p + Vector2(6, -7) * s, p + Vector2(-6, -7) * s])
+	var roof := PackedVector2Array([p + Vector2(-8, -6.5) * s, p + Vector2(8, -6.5) * s, p + Vector2(0, -13) * s])
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-6, 1) * s, p + Vector2(8, 1) * s, p + Vector2(8, -1) * s, p + Vector2(-6, -1) * s]), Color(0, 0, 0, 0.25))
+	draw_colored_polygon(wall, Color("e8dcc0"))
+	draw_colored_polygon(roof, Color("b0502e"))
+	var w := wall.duplicate()
+	w.append(wall[0])
+	draw_polyline(w, ink, 1.2)
+	var r := roof.duplicate()
+	r.append(roof[0])
+	draw_polyline(r, ink, 1.2)
+	draw_rect(Rect2(p + Vector2(-1.5, -4.5) * s, Vector2(3, 4.5) * s), ink)
 
 
 ## Faint wisps so fog reads as cloud rather than a flat void.
