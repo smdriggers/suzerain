@@ -190,6 +190,7 @@ func _inspect_hex(hex: Vector2i) -> void:
 		for r in lord.retainers:
 			names.append("%s (%s)" % [r.character_name, r.trait_id.capitalize()])
 		lines.append("Champions: " + (", ".join(names) if not names.is_empty() else "none"))
+		lines.append("Spends gold above %d on castle and land upgrades" % Balance.LORD_GOLD_RESERVE)
 		if lord.count_trait("steward") > 0:
 			lines.append("Pays you %d gold per phase" % (Balance.STEWARD_PAYS_YOU * lord.count_trait("steward")))
 		lines.append("Your command time per wave: %.0fs" % lord.command_duration())

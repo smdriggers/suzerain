@@ -121,6 +121,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 |---|---|
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
 | Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
+| Lords upgrading | Each build phase a lord spends their gold above 20 on their own castle (first) and land (lowest level first, most troops per level), at your costs. Improvements on their land still come only from your cards; they pay for those if they can. |
 | Land levels | 25 gold per level, your own land only, max level 3. Each level above 1 adds: plains +2g and +1 light; hills +2g and +1 heavy; woods +1g and +1 light; mountains +4g. A reliquary still zeroes the tile. |
 | Castle upgrade quota | Each castle level above 1 adds 1 light to its own tile (halved with the quota cut; was 1 light + 1 heavy). |
 | Where new troops appear | A lord's troops at the lord's castle; yours at your castle nearest the tile. |

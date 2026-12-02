@@ -150,6 +150,11 @@ const CASTLE_DAMAGE_TAKEN_MULT := 0.5
 ## DECIDED: lords raise troops from their land exactly like you. Their gold pays for
 ## improvements on their land, church tithes there, and aids. OPEN: starting gold.
 const LORD_START_GOLD := 30
+## DECIDED: lords upgrade their own castle and land with their own gold each build
+## phase (castle first, then their lowest-level, most useful tiles), at the same costs
+## as yours. Improvements on their land still come only from cards you play there.
+## Placeholder: gold a lord keeps back so they can still pay for those improvements.
+const LORD_GOLD_RESERVE := 20
 ## DECIDED: a newly seated lord arrives with one light and one heavy from the castle
 ## itself. Their castle tile's timers start at random points like any other tile.
 const LORD_STARTING_TROOPS := [UnitType.LIGHT, UnitType.HEAVY]

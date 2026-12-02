@@ -121,6 +121,7 @@ func _begin_build_phase(first := false) -> void:
 		money += income(HexMap.PLAYER)
 		for lord in lords.values():
 			lord.gold += income(lord.id)
+		_lords_invest()
 		_tick_land_training()
 		for u in units:
 			if u.side == Unit.Side.FRIENDLY:
@@ -896,10 +897,53 @@ func _raise_castle(c: Castle) -> void:
 
 ## Your own land, below max level, without a castle (castle tiles upgrade the castle).
 func can_level_tile(hex: Vector2i, free := false) -> bool:
-	return phase == Phase.BUILD and hex_map.is_placed(hex) \
-		and hex_map.owner_of(hex) == HexMap.PLAYER and castle_at(hex) == null \
-		and hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL \
-		and (free or money >= Balance.TILE_UPGRADE_COST)
+	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER \
+		and _tile_upgradable(hex) and (free or money >= Balance.TILE_UPGRADE_COST)
+
+
+## Owned land below max level, without a castle (castle tiles upgrade the castle).
+func _tile_upgradable(hex: Vector2i) -> bool:
+	return hex_map.is_placed(hex) and hex_map.owner_of(hex) != HexMap.NO_OWNER \
+		and castle_at(hex) == null and hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL
+
+
+## Each lord spends their gold above LORD_GOLD_RESERVE: their castle first, then their
+## land, lowest level first and the tiles whose levels add the most.
+func _lords_invest() -> void:
+	var upgrades := 0
+	for lord in lords.values():
+		var budget: int = lord.gold - Balance.LORD_GOLD_RESERVE
+		var c: Castle = lord.castle
+		if c != null and c.alive and c.level < Balance.CASTLE_MAX_LEVEL and budget >= Balance.CASTLE_UPGRADE_COST:
+			lord.gold -= Balance.CASTLE_UPGRADE_COST
+			budget -= Balance.CASTLE_UPGRADE_COST
+			_raise_castle(c)
+			upgrades += 1
+		while budget >= Balance.TILE_UPGRADE_COST:
+			var best := Vector2i.ZERO
+			var best_score := -INF
+			for h in hex_map.tiles_owned_by(lord.id):
+				if not _tile_upgradable(h) or improvements.get(h, "") == "reliquary":
+					continue
+				var score := _level_value(h) - 100.0 * hex_map.level_of(h)
+				if score > best_score:
+					best_score = score
+					best = h
+			if best_score == -INF:
+				break
+			lord.gold -= Balance.TILE_UPGRADE_COST
+			budget -= Balance.TILE_UPGRADE_COST
+			_raise_tile(best)
+			upgrades += 1
+	if upgrades > 0:
+		notify("Your lords made %d upgrade%s to their land" % [upgrades, "" if upgrades == 1 else "s"])
+
+
+## How much a level on this tile is worth: troops (heavies and knights count more) and gold.
+func _level_value(hex: Vector2i) -> float:
+	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[hex_map.terrain_at(hex)]
+	return bonus[Balance.UnitType.LIGHT] * 3.0 + bonus[Balance.UnitType.HEAVY] * 5.0 \
+		+ bonus[Balance.UnitType.KNIGHT] * 10.0 + bonus["gold"]
 
 
 func level_tile(hex: Vector2i) -> void:
