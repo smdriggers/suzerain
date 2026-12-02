@@ -361,6 +361,24 @@ func _test_game() -> void:
 	check(game.play_card(0, lord_plain), "improve a lord's land")
 	check(lord.gold == 100 - Balance.IMPROVEMENTS["agriculture"]["cost"] and game.money == gold, "the lord pays for their own land")
 	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "intensive agriculture adds a knight slot")
+	# --- Lords upgrade their own castle and land
+	var lord_lvl := lord.castle.level
+	var lord_tiles_before := 0
+	for h in game.hex_map.tiles_owned_by(lord.id):
+		lord_tiles_before += game.hex_map.level_of(h)
+	lord.gold = Balance.LORD_GOLD_RESERVE + Balance.CASTLE_UPGRADE_COST + Balance.TILE_UPGRADE_COST
+	game._lords_invest()
+	var lord_tiles_after := 0
+	for h in game.hex_map.tiles_owned_by(lord.id):
+		lord_tiles_after += game.hex_map.level_of(h)
+	if lord_lvl < Balance.CASTLE_MAX_LEVEL:
+		check(lord.castle.level == lord_lvl + 1, "a lord upgrades their castle with their own gold")
+	var extra := 1 if lord_lvl < Balance.CASTLE_MAX_LEVEL else 3
+	check(lord_tiles_after == lord_tiles_before + extra, "then their land")
+	check(lord.gold == Balance.LORD_GOLD_RESERVE, "and keeps their reserve")
+	game._lords_invest()
+	check(lord.gold == Balance.LORD_GOLD_RESERVE, "a lord with only their reserve spends nothing")
+
 	# --- Land levels
 	var lvl_hex := Vector2i(999, 999)
 	for h in game.hex_map.tiles_owned_by(HexMap.PLAYER):
