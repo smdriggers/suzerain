@@ -18,6 +18,7 @@ const LORD_COLORS: Array[Color] = [
 @onready var castle_layer: Node2D = $Castles
 @onready var unit_layer: Node2D = $Units
 @onready var hud: Hud = $HUD
+@onready var camera: CameraRig = $World/Camera3D
 
 var phase: int = Phase.BUILD
 var wave := 0
@@ -45,7 +46,7 @@ var has_selected_hex := false
 var selected_units: Array[Unit] = []
 var debug_overlay := false
 var sfx: Sfx
-var _fx_layer: Node2D
+var _fx_layer: Node3D
 
 var message := ""
 var message_time_left := 0.0
@@ -61,7 +62,7 @@ var _drag_start := Vector2.ZERO
 func _ready() -> void:
 	sfx = Sfx.new()
 	add_child(sfx)
-	_fx_layer = Node2D.new()
+	_fx_layer = Node3D.new()
 	add_child(_fx_layer)
 	hex_map.owner_colors[HexMap.PLAYER] = PLAYER_COLOR
 	hex_map.place_tile(HexMap.HOME, Terrain.Type.PLAINS, HexMap.PLAYER)
@@ -100,7 +101,7 @@ func spawn_fx(kind: int, pos: Vector2, color: Color) -> void:
 	var fx := Fx.new()
 	fx.kind = kind
 	fx.color = color
-	fx.position = pos
+	fx.position = View3D.to3(pos, 0.3 if kind != Fx.Kind.RING else 0.05)
 	if kind == Fx.Kind.RING:
 		fx.life = 0.9
 	_fx_layer.add_child(fx)
@@ -648,7 +649,6 @@ func _play_event(id: String, hex: Vector2i) -> void:
 			var c := castle_at(hex)
 			c.max_hp += Balance.FORTIFY_HP
 			c.hp = c.max_hp
-			c.queue_redraw()
 			notify("Fortify: the castle is repaired and strengthened")
 		"master_mason":
 			_raise_castle(castle_at(hex))
@@ -786,7 +786,6 @@ func _add_retainer(lord: Lord, card: Card) -> void:
 	if card.trait_id == "castellan":
 		lord.castle.max_hp += Balance.TRAIT_CASTLE_HP
 		lord.castle.hp += Balance.TRAIT_CASTLE_HP
-		lord.castle.queue_redraw()
 	var champ := _spawn_friendly(Balance.UnitType.CHAMPION, lord.castle, NO_ORIGIN)
 	champ.champion_card = card
 	champ.letter = card.character_name.substr(0, 1)
@@ -803,7 +802,6 @@ func _champion_died(lord: Lord, card: Card) -> void:
 	if card.trait_id == "castellan":
 		lord.castle.max_hp -= Balance.TRAIT_CASTLE_HP
 		lord.castle.hp = minf(lord.castle.hp, lord.castle.max_hp)
-		lord.castle.queue_redraw()
 	notify("%s, champion of %s, has fallen — the %s is lost" % [
 		card.character_name, lord.lord_name, card.trait_id.capitalize()])
 
@@ -892,7 +890,6 @@ func _raise_castle(c: Castle) -> void:
 	c.level += 1
 	c.max_hp += Balance.CASTLE_HP_PER_LEVEL
 	c.hp += Balance.CASTLE_HP_PER_LEVEL
-	c.queue_redraw()
 
 
 ## Your own land, below max level, without a castle (castle tiles upgrade the castle).
@@ -956,7 +953,6 @@ func level_tile(hex: Vector2i) -> void:
 
 func _raise_tile(hex: Vector2i) -> void:
 	hex_map.levels[hex] = hex_map.level_of(hex) + 1
-	hex_map.queue_redraw()
 
 
 func _on_improvement_destroyed(imp: Improvement) -> void:
@@ -989,9 +985,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					_box_select(Rect2(_drag_start, mb.position - _drag_start).abs())
 					hud.set_drag_rect(Rect2())
 				else:
-					_left_click(get_global_mouse_position())
+					_left_click(mb.position)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_right_click(get_global_mouse_position())
+			var world := camera.ground_point(mb.position)
+			if world != Vector2.INF:
+				_right_click(world)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _mouse_down and not _dragging and mm.position.distance_to(_drag_start) > 8.0:
@@ -1018,12 +1016,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			select_card(key - KEY_1)
 
 
-func _left_click(world: Vector2) -> void:
+func _left_click(screen: Vector2) -> void:
+	var world := camera.ground_point(screen)
+	if world == Vector2.INF:
+		return
 	var hex := hex_map.hex_at(world)
 	if selected_card >= 0:
 		play_card(selected_card, hex)
 		return
-	var u := _friendly_at(world)
+	var u := _friendly_at(screen)
 	if u != null:
 		_set_selected_units([u])
 		return
@@ -1104,24 +1105,28 @@ func clear_selected_orders() -> void:
 			u.post = Vector2.INF
 
 
-func _friendly_at(world: Vector2) -> Unit:
+## Soldiers are picked on screen, by the middle of their body (they stand up off the map).
+const PICK_HEIGHT := 0.25
+const PICK_RADIUS_PX := 18.0
+
+
+func _friendly_at(screen: Vector2) -> Unit:
 	var best: Unit = null
-	var best_d := Balance.UNIT_RADIUS + 4.0
+	var best_d := PICK_RADIUS_PX
 	for u in units:
-		if u.side == Unit.Side.FRIENDLY and u.alive and u.position.distance_to(world) <= best_d:
-			best_d = u.position.distance_to(world)
+		if u.side != Unit.Side.FRIENDLY or not u.alive or not camera.is_visible_point(u.position, PICK_HEIGHT):
+			continue
+		var d := camera.screen_point(u.position, PICK_HEIGHT).distance_to(screen)
+		if d <= best_d:
+			best_d = d
 			best = u
 	return best
 
 
 func _box_select(screen_rect: Rect2) -> void:
-	var inv := get_viewport().get_canvas_transform().affine_inverse()
-	var a := inv * screen_rect.position
-	var b := inv * screen_rect.end
-	var world := Rect2(a, b - a).abs()
 	var picked: Array[Unit] = []
 	for u in units:
-		if u.side == Unit.Side.FRIENDLY and u.alive and world.has_point(u.position):
+		if u.side == Unit.Side.FRIENDLY and u.alive and camera.is_visible_point(u.position, PICK_HEIGHT) 				and screen_rect.has_point(camera.screen_point(u.position, PICK_HEIGHT)):
 			picked.append(u)
 	_set_selected_units(picked)
 
@@ -1146,9 +1151,10 @@ func _select_hex(hex: Vector2i, on: bool) -> void:
 
 
 func _update_hover() -> void:
-	var h := hex_map.hex_at(get_global_mouse_position())
+	var world := camera.ground_point(get_viewport().get_mouse_position())
+	var h := hex_map.hex_at(world) if world != Vector2.INF else Vector2i(9999, 9999)
 	var state: int = HexMap.Hover.NONE
-	if hex_map.is_in_bounds(h):
+	if world != Vector2.INF and hex_map.is_in_bounds(h):
 		if selected_card >= 0:
 			state = HexMap.Hover.VALID if card_valid_at(selected_card, h) else HexMap.Hover.INVALID
 		else:

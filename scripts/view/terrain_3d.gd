@@ -1,0 +1,65 @@
+class_name Terrain3D
+extends RefCounted
+## Placeholder low-poly 3D decoration for each terrain type, in world units (a hex has
+## radius 1). Laid out from a seed so neighbouring tiles don't look identical.
+
+const TRUNK := Color("5b3a22")
+const SNOW := Color("eef2f5")
+const WALL := Color("e8dcc0")
+const ROOF := Color("b0502e")
+
+
+static func decorate(parent: Node3D, type: int, seed_value: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var base: Color = Terrain.COLORS[type]
+	match type:
+		Terrain.Type.PLAINS:
+			var tuft := View3D.mat(base.darkened(0.3))
+			for i in 6:
+				var p := Vector3(rng.randf_range(-0.55, 0.55), 0.05, rng.randf_range(-0.45, 0.45))
+				View3D.part(parent, View3D.cylinder(0.0, 0.05, 0.1, 4), tuft, p)
+			if rng.randf() < 0.6:
+				var p := Vector3(rng.randf_range(-0.4, 0.4), 0.04, rng.randf_range(-0.3, 0.3))
+				View3D.part(parent, View3D.sphere(0.05, 6), View3D.mat(Color("f4e9a8")), p)
+		Terrain.Type.HILLS:
+			var spots := [Vector3(-0.25, 0, 0.2), Vector3(0.25, 0, -0.1), Vector3(rng.randf_range(-0.15, 0.15), 0, rng.randf_range(-0.45, -0.3))]
+			for i in 2 + rng.randi() % 2:
+				var r := rng.randf_range(0.25, 0.32)
+				var hill := View3D.part(parent, View3D.sphere(r, 10), View3D.mat(base.darkened(0.12)), spots[i])
+				hill.scale = Vector3(1.0, 0.5, 0.85)
+		Terrain.Type.WOODS:
+			var spots := [Vector3(-0.3, 0, 0.2), Vector3(0.28, 0, 0.25), Vector3(-0.05, 0, -0.25), Vector3(0.35, 0, -0.2), Vector3(-0.4, 0, -0.15)]
+			var leaf := View3D.mat(base.darkened(0.2))
+			var leaf_top := View3D.mat(base.lightened(0.1))
+			var trunk := View3D.mat(TRUNK)
+			for i in 4 + rng.randi() % 2:
+				var p: Vector3 = spots[i] + Vector3(rng.randf_range(-0.07, 0.07), 0, rng.randf_range(-0.07, 0.07))
+				var h := rng.randf_range(0.85, 1.15)
+				View3D.part(parent, View3D.cylinder(0.035, 0.045, 0.16, 5), trunk, p + Vector3(0, 0.08, 0))
+				var low := View3D.part(parent, View3D.cylinder(0.0, 0.2, 0.32, 6), leaf, p + Vector3(0, 0.3 * h, 0))
+				low.scale = Vector3.ONE * h
+				var high := View3D.part(parent, View3D.cylinder(0.0, 0.14, 0.24, 6), leaf_top, p + Vector3(0, 0.46 * h, 0))
+				high.scale = Vector3.ONE * h
+		Terrain.Type.MOUNTAINS:
+			_peak(parent, Vector3(-0.15, 0, 0.12), 0.5, 0.95, base.darkened(0.2))
+			_peak(parent, Vector3(0.32, 0, 0.22), 0.36, 0.62, base.darkened(0.05))
+			if rng.randf() < 0.5:
+				_peak(parent, Vector3(0.1, 0, -0.35), 0.3, 0.5, base.darkened(0.12))
+
+
+static func _peak(parent: Node3D, foot: Vector3, r: float, h: float, col: Color) -> void:
+	View3D.part(parent, View3D.cylinder(0.0, r, h, 6), View3D.mat(col), foot + Vector3(0, h * 0.5, 0))
+	var cap := 0.32
+	View3D.part(parent, View3D.cylinder(0.0, r * cap * 1.04, h * cap, 6), View3D.mat(SNOW), foot + Vector3(0, h * (1.0 - cap * 0.5), 0))
+
+
+## A cottage sitting on the ground at `p`, turned by `turn` radians.
+static func house(parent: Node3D, p: Vector3, turn: float) -> void:
+	var root := Node3D.new()
+	root.position = p
+	root.rotation.y = turn
+	parent.add_child(root)
+	View3D.part(root, View3D.box(Vector3(0.26, 0.16, 0.2)), View3D.mat(WALL), Vector3(0, 0.08, 0))
+	View3D.part(root, View3D.prism(Vector3(0.24, 0.13, 0.32)), View3D.mat(ROOF), Vector3(0, 0.225, 0)).rotation.y = PI * 0.5
+	View3D.part(root, View3D.box(Vector3(0.05, 0.09, 0.01)), View3D.mat(Color("2b2118")), Vector3(0, 0.045, 0.101))

@@ -86,7 +86,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - **Decided:** Targeting — attack the nearest enemy reachable without pathing through another soldier. Don't switch targets unless the path is cut off or the target dies; then pick the next.
 - **Decided:** Terrain bonus uses the hex the unit stands on. When a fight genuinely straddles hexes, the **defender's** hex counts.
 - **Open:** Exact definition of "defender" in a straddled fight. (Proposal: the side that holds the land.)
-- **Decided:** Units are single sprites (not squads).
+- **Decided:** Units are single 3D models (not squads).
 
 ### Soldier types
 
@@ -155,6 +155,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 
 - **Decided:** Godot 4.7 (standard build) → GDScript.
 - Hex math: axial coordinates (`scripts/hex/hex_coord.gd`), pointy-top hexes.
+- **Decided:** 3D presentation over 2D logic. The simulation (positions, pathing, combat, waves) runs in 2D map coordinates; a 3D view mirrors it on the ground plane, one hex = one world unit (`scripts/view/view3d.gd`). Each logic node (`Unit`, `Castle`, `Improvement`, `HexMap`) builds and syncs its own 3D model; an angled `Camera3D` (`camera_rig.gd`) pans and zooms, and mouse clicks are cast onto the ground plane. Keeps the tests and balance bots independent of the art. Models are placeholder primitives for now; real ones come from Blender as `.glb`.
 - Movement: units move freely in continuous space. When a straight line is blocked by mountains they route via `AStar2D` over hex centers, skipping ahead whenever a straight shortcut is clear. (Simpler and easier to test than a baked navigation mesh; revisit if movement looks wrong.)
 - Crowding: simple separation push between units, not `NavigationAgent2D` avoidance.
 - "Don't path through a soldier" approximation: a target is blocked if another soldier sits on the straight line to it. If every candidate is blocked, take the nearest anyway.

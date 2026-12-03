@@ -1,7 +1,7 @@
 class_name Sfx
 extends Node
 ## Placeholder sound effects, synthesized at startup — no audio files needed.
-## Positional (2D) so distant fights are quieter. Rate-limited so big battles don't clip.
+## Positional (3D, heard from the camera) so distant fights are quieter. Rate-limited so big battles don't clip.
 ## M toggles mute.
 
 const MIX_RATE := 22050
@@ -12,7 +12,7 @@ const MIN_GAP := {
 }
 
 var _streams: Dictionary = {}
-var _players: Array[AudioStreamPlayer2D] = []
+var _players: Array[AudioStreamPlayer3D] = []
 var _ui_player: AudioStreamPlayer
 var _last_played: Dictionary = {}
 var _next := 0
@@ -33,9 +33,9 @@ func _ready() -> void:
 		"fall": _make(0.7, _fall),
 	}
 	for i in POOL_SIZE:
-		var p := AudioStreamPlayer2D.new()
-		p.max_distance = 1600.0
-		p.attenuation = 1.5
+		var p := AudioStreamPlayer3D.new()
+		p.unit_size = 25.0
+		p.max_distance = 80.0
 		add_child(p)
 		_players.append(p)
 	_ui_player = AudioStreamPlayer.new()
@@ -57,7 +57,7 @@ func play(sound: String, pos: Vector2, volume_db := -6.0) -> void:
 	var p := _players[_next]
 	_next = (_next + 1) % POOL_SIZE
 	p.stream = _streams[sound]
-	p.global_position = pos
+	p.position = View3D.to3(pos)
 	p.volume_db = volume_db
 	p.pitch_scale = randf_range(0.9, 1.1)
 	p.play()

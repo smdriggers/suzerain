@@ -51,6 +51,18 @@ var _reveal_timer := 0.0
 var _flash := 0.0
 var _facing := Vector2.RIGHT
 
+var _view: Node3D
+var _body: Node3D
+var _mat: StandardMaterial3D
+var _select_ring: MeshInstance3D
+var _hp_bar: HpBar3D
+var _order_line: MeshInstance3D
+var _target_line: MeshInstance3D
+var _marker: MeshInstance3D
+var _last_pos := Vector2.ZERO
+var _walk_t := 0.0
+var _lunge := 0.0
+
 
 func setup(g: Game, s: int, t: int, unit_owner: int, castle: Castle, col: Color) -> void:
 	game = g
@@ -106,7 +118,6 @@ func take_damage(amount: float, attacker: Unit) -> void:
 		return
 	hp -= amount
 	_flash = 0.12
-	queue_redraw()
 	if hp <= 0.0:
 		die()
 		return
@@ -149,7 +160,6 @@ func _physics_process(delta: float) -> void:
 		if now_spotted != spotted:
 			spotted = now_spotted
 			visible = spotted
-	queue_redraw()
 
 
 func _target_alive() -> bool:
@@ -298,6 +308,7 @@ func _strike() -> void:
 	_attack_timer = cooldown
 	_reveal_timer = 2.0
 	_facing = (target.position - position).normalized()
+	_lunge = 0.15
 	if visible or target.visible:
 		game.spawn_fx(Fx.Kind.SPARK, position.lerp(target.position, 0.6), Color.WHITE)
 		game.sfx.play("hit" if target is Unit else "castle_hit", position)
@@ -368,60 +379,119 @@ func _separate() -> void:
 			position = p
 
 
-func _draw() -> void:
-	var r := Balance.UNIT_RADIUS
-	var ink := Color(0, 0, 0, 0.75)
-	var body := color.lerp(Color.WHITE, 0.7) if _flash > 0.0 else color
-	var steel := Color("d8dde3")
-	var f := _facing
-	# Ground shadow.
-	draw_circle(Vector2(1.5, 2.5), r * 0.9, Color(0, 0, 0, 0.25))
-	if selected:
-		draw_arc(Vector2.ZERO, r + 4.0, 0.0, TAU, 20, Color.WHITE, 2.0)
+# --- 3D view -----------------------------------------------------------------
+
+const STEEL := Color("d8dde3")
+const GOLD := Color("f2d36b")
+
+
+func _ready() -> void:
+	_view = Node3D.new()
+	add_child(_view)
+	_body = Node3D.new()
+	_view.add_child(_body)
+	_mat = View3D.own_mat(color)
+	_build_model()
+	_select_ring = View3D.part(_view, View3D.torus(0.26, 0.31), View3D.mat(Color.WHITE, true), Vector3(0, 0.02, 0))
+	_select_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hp_bar = HpBar3D.new(0.4)
+	_hp_bar.position = Vector3(0, 0.85 if type == Balance.UnitType.KNIGHT else 0.7, 0)
+	_view.add_child(_hp_bar)
+	_order_line = View3D.new_line(_view, Color(1, 1, 1, 0.35))
+	_target_line = View3D.new_line(_view, Color(color, 0.7))
+	_marker = View3D.part(_view, View3D.cylinder(0.07, 0.07, 0.02, 8), View3D.mat(Color.WHITE, true))
+	_marker.top_level = true
+	_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_last_pos = position
+	_sync_view(0.0)
+
+
+## The soldier's model, facing local +X. Height ~0.5 world units (a hex is 1 across).
+func _build_model() -> void:
+	var b := _body
 	match type:
 		Balance.UnitType.LIGHT:
-			# Spearman: small round body, long spear held forward.
-			draw_line(-f * r * 0.6, f * r * 1.9, Color("7a5230"), 1.5)
-			draw_colored_polygon(PackedVector2Array([
-				f * r * 2.3, f * r * 1.7 + f.orthogonal() * 2.0, f * r * 1.7 - f.orthogonal() * 2.0]), steel)
-			draw_circle(Vector2.ZERO, r * 0.75, body)
-			draw_arc(Vector2.ZERO, r * 0.75, 0.0, TAU, 16, ink, 1.5)
+			# Spearman: slim body, helmet, long spear held forward.
+			View3D.part(b, View3D.capsule(0.1, 0.4), _mat, Vector3(0, 0.2, 0))
+			View3D.part(b, View3D.sphere(0.075, 8), View3D.mat(STEEL), Vector3(0, 0.42, 0))
+			var spear := View3D.part(b, View3D.cylinder(0.012, 0.012, 0.62, 4), View3D.mat(Color("7a5230")), Vector3(0.12, 0.3, 0.08))
+			spear.rotation.z = -PI * 0.5 + 0.35
+			View3D.part(spear, View3D.cylinder(0.0, 0.03, 0.08, 4), View3D.mat(STEEL), Vector3(0, 0.35, 0))
 		Balance.UnitType.HEAVY:
-			# Shieldbearer: big kite shield, short sword.
-			draw_line(f.orthogonal() * r * 0.6, f.orthogonal() * r * 0.6 + f * r * 1.3, steel, 2.0)
-			var shield := PackedVector2Array([
-				Vector2(-r, -r * 0.85), Vector2(r, -r * 0.85), Vector2(r, r * 0.25),
-				Vector2(0, r * 1.15), Vector2(-r, r * 0.25)])
-			draw_colored_polygon(shield, body)
-			shield.append(shield[0])
-			draw_polyline(shield, ink, 1.5)
-			draw_line(Vector2(0, -r * 0.6), Vector2(0, r * 0.7), body.darkened(0.35), 2.0)
+			# Shieldbearer: stocky body, big shield in front, short sword.
+			View3D.part(b, View3D.capsule(0.13, 0.42), _mat, Vector3(0, 0.21, 0))
+			View3D.part(b, View3D.sphere(0.08, 8), View3D.mat(STEEL), Vector3(0, 0.44, 0))
+			var shield := View3D.part(b, View3D.box(Vector3(0.04, 0.3, 0.24)), _mat, Vector3(0.15, 0.22, -0.02))
+			View3D.part(shield, View3D.box(Vector3(0.02, 0.24, 0.04)), View3D.mat(color.darkened(0.35)), Vector3(0.022, 0, 0))
+			var sword := View3D.part(b, View3D.box(Vector3(0.24, 0.025, 0.012)), View3D.mat(STEEL), Vector3(0.14, 0.2, 0.15))
+			sword.rotation.z = 0.25
 		Balance.UnitType.KNIGHT:
-			# Knight: large mount, lance couched forward, plume.
-			draw_line(-f * r * 0.4, f * r * 2.6, Color("c9a86a"), 2.0)
-			draw_circle(f * r * 2.6, 1.6, steel)
-			draw_circle(Vector2.ZERO, r * 1.05, body)
-			draw_arc(Vector2.ZERO, r * 1.05, 0.0, TAU, 20, ink, 1.5)
-			draw_arc(Vector2.ZERO, r * 0.6, 0.0, TAU, 16, body.darkened(0.3), 1.5)
-			draw_colored_polygon(PackedVector2Array([
-				Vector2(-2, -r * 0.9), Vector2(2, -r * 0.9), Vector2(5, -r * 1.7)]), Color("f2d36b"))
+			# Knight: horse with a caparison in the owner's colour, rider, couched lance, plume.
+			var horse := View3D.mat(Color("6b4a32"))
+			View3D.part(b, View3D.box(Vector3(0.44, 0.16, 0.16)), _mat, Vector3(0, 0.26, 0))
+			View3D.part(b, View3D.box(Vector3(0.1, 0.18, 0.09)), horse, Vector3(0.24, 0.36, 0)).rotation.z = -0.5
+			View3D.part(b, View3D.box(Vector3(0.14, 0.07, 0.08)), horse, Vector3(0.31, 0.43, 0))
+			for x in [-0.15, 0.15]:
+				for z in [-0.05, 0.05]:
+					View3D.part(b, View3D.box(Vector3(0.04, 0.2, 0.04)), horse, Vector3(x, 0.1, z))
+			View3D.part(b, View3D.capsule(0.08, 0.3), _mat, Vector3(-0.03, 0.47, 0))
+			View3D.part(b, View3D.sphere(0.065, 8), View3D.mat(STEEL), Vector3(-0.03, 0.64, 0))
+			View3D.part(b, View3D.cylinder(0.0, 0.03, 0.12, 4), View3D.mat(GOLD), Vector3(-0.05, 0.74, 0))
+			var lance := View3D.part(b, View3D.cylinder(0.008, 0.02, 0.8, 5), View3D.mat(Color("c9a86a")), Vector3(0.22, 0.5, 0.09))
+			lance.rotation.z = -PI * 0.5 + 0.12
 		Balance.UnitType.CHAMPION:
-			# Champion: big body ringed in gold, sword raised, their initial on the chest.
-			var gold := Color("f2d36b")
-			draw_line(f.orthogonal() * r * 0.8, f.orthogonal() * r * 0.8 + f * r * 1.9, steel, 2.5)
-			draw_circle(Vector2.ZERO, r * 1.3, body)
-			draw_arc(Vector2.ZERO, r * 1.3, 0.0, TAU, 24, gold, 2.5)
-			draw_arc(Vector2.ZERO, r * 1.3 + 2.0, 0.0, TAU, 24, ink, 1.0)
-			draw_string(ThemeDB.fallback_font, Vector2(-r, 4), letter, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 12, Color.WHITE)
-	if hp < max_hp:
-		draw_rect(Rect2(-r, -r - 6.0, r * 2.0, 3.0), Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(-r, -r - 6.0, r * 2.0 * hp / max_hp, 3.0), Color("6fd86f"))
-	if game.debug_overlay and _target_alive():
-		draw_line(Vector2.ZERO, target.position - position, Color(color, 0.7), 1.0)
-	if selected and post != Vector2.INF and not has_order:
-		draw_line(Vector2.ZERO, post - position, Color(1, 1, 1, 0.2), 1.0)
-		draw_arc(post - position, 3.0, 0.0, TAU, 8, Color(1, 1, 1, 0.5), 1.0)
+			# Champion: big, gold-trimmed, sword raised, their initial overhead.
+			View3D.part(b, View3D.capsule(0.15, 0.55), _mat, Vector3(0, 0.275, 0))
+			View3D.part(b, View3D.torus(0.13, 0.17), View3D.mat(GOLD), Vector3(0, 0.3, 0))
+			View3D.part(b, View3D.sphere(0.09, 8), View3D.mat(GOLD), Vector3(0, 0.58, 0))
+			var sword := View3D.part(b, View3D.box(Vector3(0.03, 0.42, 0.015)), View3D.mat(STEEL), Vector3(0.12, 0.5, 0.17))
+			sword.rotation.z = -0.4
+			var label := Label3D.new()
+			label.text = letter
+			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			label.font_size = 64
+			label.outline_size = 14
+			label.pixel_size = 0.004
+			label.position = Vector3(0, 0.95, 0)
+			_view.add_child(label)
+	if side == Side.ENEMY:
+		# Enemies wear a dark crest so they read apart from red lords at a glance.
+		View3D.part(b, View3D.box(Vector3(0.18, 0.04, 0.03)), View3D.mat(Color("2a1a1a")), Vector3(0, 0.52 if type != Balance.UnitType.KNIGHT else 0.72, 0))
+
+
+func _process(delta: float) -> void:
+	_sync_view(delta)
+
+
+func _sync_view(delta: float) -> void:
+	_view.visible = visible
+	if not visible:
+		return
+	# Bob while walking; lunge forward on a strike.
+	var moved := position.distance_to(_last_pos)
+	_last_pos = position
+	if delta > 0.0 and moved > 0.05:
+		_walk_t += delta * 10.0
+	_lunge = maxf(0.0, _lunge - delta)
+	var bob := absf(sin(_walk_t)) * 0.04 if moved > 0.05 else 0.0
+	_view.position = View3D.to3(position)
+	_body.rotation.y = View3D.yaw(_facing)
+	_body.position = Vector3(_facing.x, 0, _facing.y) * (_lunge / 0.15) * 0.12 + Vector3(0, bob, 0)
+	_mat.albedo_color = color.lerp(Color.WHITE, 0.7) if _flash > 0.0 else color
+	_select_ring.visible = selected
+	_hp_bar.set_fraction(hp / max_hp, Color("6fd86f"))
+	var marker_at := Vector2.INF
 	if selected and has_order:
-		var p := order_point - position
-		draw_line(Vector2.ZERO, p, Color(1, 1, 1, 0.3), 1.0)
-		draw_circle(p, 3.0, Color.WHITE)
+		marker_at = order_point
+	elif selected and post != Vector2.INF:
+		marker_at = post
+	_marker.visible = marker_at != Vector2.INF
+	if _marker.visible:
+		_marker.global_position = View3D.to3(marker_at, 0.02)
+		View3D.stretch_line(_order_line, View3D.to3(position, 0.03), View3D.to3(marker_at, 0.03), 0.015)
+	else:
+		_order_line.visible = false
+	if game != null and game.debug_overlay and _target_alive():
+		View3D.stretch_line(_target_line, View3D.to3(position, 0.3), View3D.to3(target.position, 0.3), 0.012)
+	else:
+		_target_line.visible = false
