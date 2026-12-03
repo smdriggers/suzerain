@@ -70,6 +70,11 @@ func face_text() -> String:
 	return info().get("short", description())
 
 
+## Events marked "anytime" can be played during a wave as well as the build phase.
+func playable_anytime() -> bool:
+	return kind == Kind.EVENT and info().get("anytime", false)
+
+
 ## Gold the player pays to play this card (improvements are paid by the tile's owner).
 func play_cost() -> int:
 	match kind:

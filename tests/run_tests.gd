@@ -30,6 +30,10 @@ func _run() -> void:
 	await _test_pathing()
 	print("== game")
 	await _test_game()
+	print("== cards mid-wave")
+	await _test_anytime_cards()
+	print("== ground")
+	await _test_ground()
 	print("== spawn slots")
 	await _test_no_mountain_slots()
 	print("== 3d view")
@@ -284,6 +288,25 @@ func _test_game() -> void:
 	game.play_card(0, lord_hex)
 	check(game.income(HexMap.PLAYER) == base_income + Balance.STEWARD_PAYS_YOU, "a steward pays you directly")
 
+	# --- Your own champions
+	var attack_before := game.player_attack_mult()
+	var home_hp_before := game.home_castle.max_hp
+	_set_hand(game, [Card.character("Sir Own", "captain"), Card.character("Keeper", "castellan")])
+	check(game.card_valid_at(0, HexMap.HOME), "a character can be played on your own castle")
+	game.money += 100
+	game.play_card(0, HexMap.HOME)
+	game.play_card(0, HexMap.HOME)
+	var my_champs: Array = []
+	for u in game.units_of(HexMap.PLAYER):
+		if u.type == Balance.UnitType.CHAMPION:
+			my_champs.append(u)
+	check(my_champs.size() == 2, "they ride as your champions")
+	check(game.player_attack_mult() > attack_before and my_champs[0].attack_mult() == game.player_attack_mult(), "your captain strengthens your troops")
+	check(game.home_castle.max_hp == home_hp_before + Balance.TRAIT_CASTLE_HP, "your castellan strengthens your castle")
+	for c in my_champs:
+		c.die()
+	check(game.player_retainers.is_empty() and game.home_castle.max_hp == home_hp_before, "your champions' traits go when they fall")
+
 	# --- Discard for a new card
 	_set_hand(game, [Card.land(Terrain.Type.WOODS)])
 	game.deck.draw_pile.append(Card.land(Terrain.Type.HILLS))
@@ -312,6 +335,24 @@ func _test_game() -> void:
 	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "fortify")])
 	game.play_card(0, HexMap.HOME)
 	check(game.home_castle.max_hp == home_max + Balance.FORTIFY_HP and game.home_castle.hp == game.home_castle.max_hp, "fortify repairs and strengthens")
+
+	# --- Scout, favor, crusade
+	var open_hex := Vector2i(999, 999)
+	for h in HexCoord.in_radius(HexMap.HOME, Balance.MAP_RADIUS):
+		if game.hex_map.can_place(h):
+			open_hex = h
+			break
+	var placed_before := game.hex_map.tiles.size()
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "scout")])
+	check(not game.card_valid_at(0, HexMap.HOME), "scouting needs open land")
+	check(game.play_card(0, open_hex), "play a scout")
+	check(game.hex_map.is_placed(open_hex) and game.hex_map.tiles.size() == placed_before + 2, "a scout reveals two tiles")
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "favor")])
+	game.play_card(0, lord_hex)
+	check(lord.favor_bonus == Balance.FAVOR_SECONDS, "favor in the build phase waits for the wave")
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "crusade"), Card.land(Terrain.Type.PLAINS)])
+	game.play_card(0, HexMap.HOME)
+	check(game.crusade_wave == game.wave + 1, "a crusade from the build phase covers the next wave")
 
 	# --- Calamities
 	gold = game.money
@@ -495,6 +536,70 @@ func _test_game() -> void:
 	game.home_castle.take_damage(99999.0)
 	check(game.phase == Game.Phase.LOST, "losing the home castle loses the game")
 
+	game.queue_free()
+	await process_frame
+
+
+func _test_anytime_cards() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	game.debug_test_layout()
+	var lord: Lord = game.lords.values()[0]
+	var lord_hex: Vector2i = lord.castle.hex
+	game.start_wave()
+	_set_hand(game, [Card.land(Terrain.Type.PLAINS), Card.of_kind(Card.Kind.EVENT, "favor"), Card.of_kind(Card.Kind.EVENT, "crusade")])
+	game.select_card(0)
+	check(game.selected_card == -1, "land can't be played mid-wave")
+	game.select_card(1)
+	check(game.selected_card == 1, "favor can be picked mid-wave")
+	var left := lord.command_time_left
+	check(game.play_card(1, lord_hex) and is_equal_approx(lord.command_time_left, left + Balance.FAVOR_SECONDS), "favor mid-wave adds command time now")
+	game.play_card(1, HexMap.HOME)
+	check(game.crusading(), "a crusade mid-wave covers this wave")
+	lord.command_time_left = 0.0
+	for u in game.units_of(lord.id):
+		u.give_order(u.position + Vector2(10, 0))
+	game._tick_vassal_command(1.0)
+	var still := true
+	for u in game.units_of(lord.id):
+		still = still and u.has_order
+	check(still, "crusading vassals keep their orders with no command time")
+	game.queue_free()
+	await process_frame
+
+
+## Soldiers stand on the tile models' ground: up on hills, down in fog.
+func _test_ground() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	var map := game.hex_map
+	check(is_equal_approx(map.ground_height(map.hex_center(Vector2i(4, 0))), -HexMap.FOG_DROP), "fog ground sits low")
+	var any_raised := false
+	for h in HexCoord.neighbors(HexMap.HOME):
+		map.place_tile(h, Terrain.Type.HILLS)
+		for p in [Vector2.ZERO, Vector2(8, 0), Vector2(0, 8), Vector2(-8, -4)]:
+			if map.ground_height(map.hex_center(h) + p) > 0.08:
+				any_raised = true
+	check(any_raised, "hills raise the ground")
+	var spots := map.building_spots(Vector2i(1, 0))
+	check(spots.size() == Balance.TILE_MAX_LEVEL, "a tile has a spot for its improvement and each level building")
+	var apart := true
+	for a in spots.size():
+		for b in range(a + 1, spots.size()):
+			apart = apart and Vector2(spots[a].x, spots[a].y).distance_to(Vector2(spots[b].x, spots[b].y)) >= spots[a].z + spots[b].z
+	check(apart, "building spots don't overlap")
+	# Tile actions are icon buttons floating over the selected tile.
+	game._select_hex(Vector2i(1, 0), true)
+	await process_frame
+	await process_frame
+	var bar: HBoxContainer = game.hud._tile_actions
+	check(bar.get_child_count() > 0 and bar.get_child(0) is ActionButton and (bar.get_child(0) as ActionButton).tooltip_text.begins_with("Claim"), "an unowned tile offers a claim button")
+	game.start_wave()
+	await process_frame
+	await process_frame
+	check(not game.hud._tile_bar.visible, "no tile actions during a wave")
 	game.queue_free()
 	await process_frame
 

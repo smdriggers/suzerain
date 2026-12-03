@@ -96,6 +96,9 @@ func _process(_delta: float) -> void:
 	if key != _view_key:
 		_view_key = key
 		_rebuild()
+		if alive and game != null:
+			# The tile under a castle takes its ground (the motte) from the castle's level.
+			game.hex_map.castle_hexes[hex] = level
 	var frac := hp / max_hp
 	_hp_bar.set_fraction(frac, Color("6fd86f") if frac > 0.4 else Color("e0a040"))
 	_hp_bar.visible = alive

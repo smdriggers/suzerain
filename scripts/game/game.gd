@@ -31,6 +31,11 @@ var castles: Array[Castle] = []
 var units: Array[Unit] = []
 var home_castle: Castle
 var next_lord_id := 1
+## The wave a Crusade card covers (0 = none): vassal command time doesn't run out.
+var crusade_wave := 0
+## Your own retainers: character cards played on your castles. Each rides as your
+## champion and gives you its trait until the champion falls.
+var player_retainers: Array[Card] = []
 ## hex -> {"owner": int, "progress": {unit type -> float turns}}. Per-tile training
 ## timers; restarted at a random point whenever the tile changes hands.
 var tile_training: Dictionary = {}
@@ -147,7 +152,10 @@ func start_wave() -> void:
 	_spawn_queue = Waves.build_spawn_queue(wave, hex_map)
 	_wave_clock = 0.0
 	for lord in lords.values():
-		lord.command_time_left = 0.0 if lord.defiant else lord.command_duration()
+		# A defiant lord gives no time at all; any favor waits for a wave they answer.
+		lord.command_time_left = 0.0 if lord.defiant else vassal_command_duration(lord) + lord.favor_bonus
+		if not lord.defiant:
+			lord.favor_bonus = 0.0
 		if lord.defiant:
 			notify("%s ignores your summons this wave" % lord.lord_name)
 		lord.defiant = false
@@ -249,12 +257,21 @@ func on_unit_died(u: Unit) -> void:
 	units.erase(u)
 	if u.champion_card != null and lords.has(u.owner_id):
 		_champion_died(lords[u.owner_id], u.champion_card)
+	elif u.champion_card != null and u.owner_id == HexMap.PLAYER:
+		_player_champion_died(u.champion_card)
 	if selected_units.has(u):
 		selected_units.erase(u)
 		state_changed.emit()
 
 
+## True while a Crusade lets you command every vassal's troops without limit.
+func crusading() -> bool:
+	return phase == Phase.WAVE and crusade_wave == wave
+
+
 func _tick_vassal_command(delta: float) -> void:
+	if crusading():
+		return
 	for lord in lords.values():
 		var commanded := false
 		for u in units_of(lord.id):
@@ -285,7 +302,7 @@ func _create_castle(hex: Vector2i, owner_id: int, hp: float, home: bool) -> Cast
 	c.fallen.connect(_on_castle_fallen)
 	castle_layer.add_child(c)
 	castles.append(c)
-	hex_map.castle_hexes[hex] = true
+	hex_map.castle_hexes[hex] = 1
 	return c
 
 
@@ -381,6 +398,7 @@ func income(owner_id: int) -> int:
 	if owner_id == HexMap.PLAYER:
 		for lord in lords.values():
 			total += Balance.STEWARD_PAYS_YOU * lord.count_trait("steward")
+		total += Balance.STEWARD_PAYS_YOU * player_trait("steward")
 	return total
 
 
@@ -434,6 +452,9 @@ func tile_quota(hex: Vector2i) -> Dictionary:
 		var lances := lord.count_trait("marshal")
 		for t in q:
 			q[t] += Balance.LANCE[t] * lances
+	if owner_id == HexMap.PLAYER and hex == HexMap.HOME:
+		for t in q:
+			q[t] += Balance.LANCE[t] * player_trait("marshal")
 	if improvements.get(hex, "") == "agriculture":
 		q[Balance.UnitType.KNIGHT] += 1
 	return q
@@ -535,8 +556,13 @@ func player_tile_cap() -> int:
 
 # --- Cards -------------------------------------------------------------------
 
+## Cards are played in the build phase; "anytime" events during a wave too.
+func card_playable_now(card: Card) -> bool:
+	return phase == Phase.BUILD or (phase == Phase.WAVE and card.playable_anytime())
+
+
 func select_card(index: int) -> void:
-	if phase != Phase.BUILD or index >= deck.hand.size():
+	if index >= deck.hand.size() or not card_playable_now(deck.hand[index]):
 		return
 	selected_card = -1 if selected_card == index else index
 	sfx.play_ui("select")
@@ -547,13 +573,13 @@ func card_valid_at(index: int, hex: Vector2i) -> bool:
 	if index < 0 or index >= deck.hand.size():
 		return false
 	var card := deck.hand[index]
-	if money < card.play_cost():
+	if money < card.play_cost() or not card_playable_now(card):
 		return false
 	match card.kind:
 		Card.Kind.LAND:
 			return hex_map.can_place(hex)
 		Card.Kind.CHARACTER:
-			return can_seat_lord(hex) or lord_at(hex) != null
+			return can_seat_lord(hex) or lord_at(hex) != null or _own_castle_at(hex) != null
 		Card.Kind.EVENT:
 			return _event_valid(card.effect_id, hex)
 		Card.Kind.IMPROVEMENT:
@@ -562,8 +588,10 @@ func card_valid_at(index: int, hex: Vector2i) -> bool:
 
 
 func play_card(index: int, hex: Vector2i) -> bool:
-	if phase != Phase.BUILD:
-		notify("Cards can only be played during the build phase")
+	if index < 0 or index >= deck.hand.size():
+		return false
+	if not card_playable_now(deck.hand[index]):
+		notify("That card can only be played during the build phase")
 		return false
 	if not card_valid_at(index, hex):
 		var cost := deck.hand[index].play_cost()
@@ -581,8 +609,10 @@ func play_card(index: int, hex: Vector2i) -> bool:
 		Card.Kind.CHARACTER:
 			if can_seat_lord(hex):
 				_create_lord(card, hex)
-			else:
+			elif lord_at(hex) != null:
 				_add_retainer(lord_at(hex), card)
+			else:
+				_add_player_champion(card, _own_castle_at(hex))
 		Card.Kind.EVENT:
 			_play_event(card.effect_id, hex)
 		Card.Kind.IMPROVEMENT:
@@ -612,6 +642,8 @@ func discard_card(index: int) -> void:
 # --- Events ------------------------------------------------------------------
 
 func _event_valid(id: String, hex: Vector2i) -> bool:
+	if Balance.EVENTS[id]["target"] == "open":
+		return hex_map.can_place(hex)
 	if not hex_map.is_placed(hex):
 		return false
 	match Balance.EVENTS[id]["target"]:
@@ -655,11 +687,47 @@ func _play_event(id: String, hex: Vector2i) -> void:
 		"master_mason":
 			_raise_castle(castle_at(hex))
 			notify("Master Mason: the castle rises a level")
+		"scout":
+			var found: Array[String] = [Terrain.NAMES[_scout(hex)]]
+			var more: Array[Vector2i] = []
+			for n in HexCoord.neighbors(hex):
+				if hex_map.can_place(n):
+					more.append(n)
+			if not more.is_empty():
+				found.append(Terrain.NAMES[_scout(more.pick_random())])
+			notify("Scout: your riders find %s" % " and ".join(found).to_lower())
+		"favor":
+			var lord := lord_at(hex)
+			if phase == Phase.WAVE:
+				lord.command_time_left += Balance.FAVOR_SECONDS
+				notify("Favor: %ds more command of %s's troops" % [Balance.FAVOR_SECONDS, lord.lord_name])
+			else:
+				lord.favor_bonus += Balance.FAVOR_SECONDS
+				notify("Favor: %ds more command of %s's troops next wave" % [Balance.FAVOR_SECONDS, lord.lord_name])
+		"crusade":
+			crusade_wave = wave if phase == Phase.WAVE else wave + 1
+			notify("Crusade! Every vassal answers your command %s" % ("this wave" if phase == Phase.WAVE else "next wave"))
 		_:
 			if Balance.EVENTS[id]["target"] == "level":
 				_raise_tile(hex)
 				notify("%s: the land rises to level %d" % [Balance.EVENTS[id]["name"], hex_map.level_of(hex)])
 	sfx.play_ui("coin")
+
+
+## Reveals an open hex as random terrain, as likely as the land cards in the deck.
+func _scout(hex: Vector2i) -> int:
+	var total := 0
+	for t in Balance.LAND_CARDS:
+		total += Balance.LAND_CARDS[t]
+	var roll := randi() % total
+	var terrain: int = Balance.LAND_CARDS.keys()[0]
+	for t in Balance.LAND_CARDS:
+		roll -= Balance.LAND_CARDS[t]
+		if roll < 0:
+			terrain = t
+			break
+	hex_map.place_tile(hex, terrain)
+	return terrain
 
 
 # --- Calamities ----------------------------------------------------------------
@@ -740,7 +808,9 @@ func _build_improvement(id: String, hex: Vector2i) -> void:
 	var imp := Improvement.new()
 	imp.hex = hex
 	imp.id = id
-	imp.position = hex_map.hex_center(hex)
+	imp.position = hex_map.improvement_spot(hex)
+	imp.ground = hex_map.spot_height(hex, imp.position * View3D.SCALE - hex_map.hex_center(hex) * View3D.SCALE, HexMap.IMPROVEMENT_RADIUS)
+	hex_map.improved[hex] = true
 	imp.destroyed.connect(_on_improvement_destroyed)
 	castle_layer.add_child(imp)
 	improvement_nodes[hex] = imp
@@ -793,6 +863,57 @@ func _add_retainer(lord: Lord, card: Card) -> void:
 	champ.letter = card.character_name.substr(0, 1)
 	sfx.play_ui("coin")
 	notify("%s enters the service of %s and rides as their champion" % [card.character_name, lord.lord_name])
+
+
+func _own_castle_at(hex: Vector2i) -> Castle:
+	var c := castle_at(hex)
+	return c if c != null and c.owner_id == HexMap.PLAYER else null
+
+
+## How many of your own champions carry trait `t`.
+func player_trait(t: String) -> int:
+	var n := 0
+	for r in player_retainers:
+		if r.trait_id == t:
+			n += 1
+	return n
+
+
+## Seconds of command you get over a lord's troops each wave: their own (lord and
+## retainer heralds) plus your heralds.
+func vassal_command_duration(lord: Lord) -> float:
+	return lord.command_duration() + Balance.TRAIT_COMMAND_BONUS * player_trait("herald")
+
+
+## Your soldiers' attack multiplier from your captains.
+func player_attack_mult() -> float:
+	return 1.0 + Balance.TRAIT_ATTACK_BONUS * player_trait("captain")
+
+
+## A character played on one of your castles serves you: their trait is yours (marshal
+## lances on the home tile, castellan HP on the home castle, captains for your troops,
+## heralds for your command of every vassal, stewards add gold), and they ride from that
+## castle as your champion.
+func _add_player_champion(card: Card, castle: Castle) -> void:
+	player_retainers.append(card)
+	if card.trait_id == "castellan":
+		home_castle.max_hp += Balance.TRAIT_CASTLE_HP
+		home_castle.hp += Balance.TRAIT_CASTLE_HP
+	var champ := _spawn_friendly(Balance.UnitType.CHAMPION, castle, NO_ORIGIN)
+	champ.champion_card = card
+	champ.letter = card.character_name.substr(0, 1)
+	sfx.play_ui("coin")
+	notify("%s rides as your champion (%s)" % [card.character_name, card.trait_id.capitalize()])
+
+
+func _player_champion_died(card: Card) -> void:
+	if phase == Phase.LOST:
+		return
+	player_retainers.erase(card)
+	if card.trait_id == "castellan":
+		home_castle.max_hp -= Balance.TRAIT_CASTLE_HP
+		home_castle.hp = minf(home_castle.hp, home_castle.max_hp)
+	notify("%s, your champion, has fallen — the %s is lost" % [card.character_name, card.trait_id.capitalize()])
 
 
 ## A champion fell: the lord loses that retainer and their trait (unless the lord
@@ -960,6 +1081,7 @@ func _raise_tile(hex: Vector2i) -> void:
 func _on_improvement_destroyed(imp: Improvement) -> void:
 	improvements.erase(imp.hex)
 	improvement_nodes.erase(imp.hex)
+	hex_map.improved.erase(imp.hex)
 	spawn_fx(Fx.Kind.PUFF, imp.position, Color("e8dcc0"))
 	sfx.play("fall", imp.position, 0.0)
 	notify("The enemy has destroyed a %s" % Balance.IMPROVEMENTS[imp.id]["name"])
@@ -1060,7 +1182,7 @@ func _right_click(world: Vector2) -> void:
 	for u in selected_units:
 		if u.owner_id > 0:
 			var lord: Lord = lords.get(u.owner_id)
-			if lord == null or lord.command_time_left <= 0.0:
+			if lord == null or (lord.command_time_left <= 0.0 and not crusading()):
 				refused = true
 				continue
 		u.give_order(world)
@@ -1116,19 +1238,25 @@ func _friendly_at(screen: Vector2) -> Unit:
 	var best: Unit = null
 	var best_d := PICK_RADIUS_PX
 	for u in units:
-		if u.side != Unit.Side.FRIENDLY or not u.alive or not camera.is_visible_point(u.position, PICK_HEIGHT):
+		var h := _pick_height(u)
+		if u.side != Unit.Side.FRIENDLY or not u.alive or not camera.is_visible_point(u.position, h):
 			continue
-		var d := camera.screen_point(u.position, PICK_HEIGHT).distance_to(screen)
+		var d := camera.screen_point(u.position, h).distance_to(screen)
 		if d <= best_d:
 			best_d = d
 			best = u
 	return best
 
 
+func _pick_height(u: Unit) -> float:
+	return PICK_HEIGHT + (0.0 if is_nan(u.ground_y) else u.ground_y)
+
+
 func _box_select(screen_rect: Rect2) -> void:
 	var picked: Array[Unit] = []
 	for u in units:
-		if u.side == Unit.Side.FRIENDLY and u.alive and camera.is_visible_point(u.position, PICK_HEIGHT) 				and screen_rect.has_point(camera.screen_point(u.position, PICK_HEIGHT)):
+		if u.side == Unit.Side.FRIENDLY and u.alive and camera.is_visible_point(u.position, _pick_height(u)) \
+				and screen_rect.has_point(camera.screen_point(u.position, _pick_height(u))):
 			picked.append(u)
 	_set_selected_units(picked)
 

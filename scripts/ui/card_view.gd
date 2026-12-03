@@ -65,9 +65,10 @@ func _draw() -> void:
 	var border := Color("f2d36b") if button_pressed else INK.lerp(face, 0.3)
 	_round_rect_outline(r, border, 3.0 if button_pressed else 1.5)
 
-	# Hotkey badge
-	draw_circle(r.position + Vector2(12, 12), 8.0, INK)
-	draw_string(font, r.position + Vector2(4, 16), str(hotkey), HORIZONTAL_ALIGNMENT_CENTER, 16, 12, PARCHMENT)
+	# Hotkey badge (none on cards in flight)
+	if hotkey > 0:
+		draw_circle(r.position + Vector2(12, 12), 8.0, INK)
+		draw_string(font, r.position + Vector2(4, 16), str(hotkey), HORIZONTAL_ALIGNMENT_CENTER, 16, 12, PARCHMENT)
 
 	# Title
 	draw_string(font, r.position + Vector2(22, 17), card.title(), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 26, 14, INK)
@@ -81,6 +82,9 @@ func _draw() -> void:
 		var kc: Color = KIND_COLORS[card.kind]
 		draw_rect(art, kc.darkened(0.25 + (1.0 - dim)))
 		draw_string(font, art.position + Vector2(0, 24), KIND_LABELS[card.kind], HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 13, PARCHMENT)
+		if card.playable_anytime():
+			draw_string(font, art.position + Vector2(0, 46), "Any time",
+				HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 10, Color("f2d36b").darkened(1.0 - dim))
 		if card.kind == Card.Kind.IMPROVEMENT:
 			draw_string(font, art.position + Vector2(0, 46), "%dg, owner pays" % card.info()["cost"],
 				HORIZONTAL_ALIGNMENT_CENTER, art.size.x, 11, PARCHMENT.darkened(0.15))
@@ -133,10 +137,12 @@ func _tooltip() -> String:
 			q[Balance.UnitType.LIGHT], q[Balance.UnitType.HEAVY], q[Balance.UnitType.KNIGHT]]
 	if card.kind == Card.Kind.EVENT:
 		return "%s (event). %s" % [card.title(), card.description()]
+	if card.kind == Card.Kind.CALAMITY:
+		return "%s (calamity). %s" % [card.title(), card.description()]
 	if card.kind == Card.Kind.IMPROVEMENT:
 		return "%s (improvement, %d gold paid by the tile's owner — a lord pays from their own gold).\n%s\nOne improvement per tile." % [
 			card.title(), card.info()["cost"], card.description()]
-	return "%s — %s. Costs %d gold.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land: they become that lord's retainer and ride as a champion.\nIf the champion dies, the lord loses the trait." % [
+	return "%s — %s. Costs %d gold.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land: they become that lord's retainer and ride as a champion,\nor on one of your castles: they ride as your champion and the trait is yours.\nIf the champion dies, the trait is lost." % [
 		card.character_name, Balance.TRAITS[card.trait_id], Balance.CHARACTER_CARD_COST]
 
 

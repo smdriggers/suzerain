@@ -5,8 +5,9 @@ extends CanvasLayer
 const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it.
 Land: any open hex touching known land.
 Character (costs gold): an unowned tile seats a new lord; a lord's tile adds a
-retainer, who fights as a champion (lose the champion, lose the trait).
-Events: play when you like. Calamities strike the moment they're drawn.
+retainer, who fights as a champion (lose the champion, lose the trait); one of
+your castles makes them your own champion, and the trait is yours.
+Events: play when you like (some even mid-wave). Calamities strike when drawn.
 Improvements: play on an owned tile; its owner pays.
 Select a card and press Delete to discard it for a new one (costs gold).
 
@@ -36,6 +37,19 @@ var _debug_type: OptionButton
 var _drag_layer: Control
 var _drag_rect := Rect2()
 var _inspector_timer := 0.0
+var _draw_pile: PileView
+var _discard_pile: PileView
+## Cards in flight between the piles and the hand are drawn here, above everything.
+var _fly_layer: Control
+## The hand and discard pile as last shown, to see what was drawn, played or discarded.
+var _shown_hand: Array[Card] = []
+var _shown_discard: Array[Card] = []
+## Cards flying in from the draw pile: their hand slot stays hidden until they land.
+var _arriving: Dictionary = {}
+## Icon buttons for the selected tile's actions, floating over the tile.
+var _tile_bar: PanelContainer
+var _tile_actions: HBoxContainer
+var _tile_bar_hex := Vector2i.ZERO
 
 
 func setup(g: Game) -> void:
@@ -49,6 +63,7 @@ func _process(delta: float) -> void:
 	if game == null:
 		return
 	refresh_bar()
+	_place_tile_bar()
 	if game.phase == Game.Phase.WAVE:
 		_inspector_timer -= delta
 		if _inspector_timer <= 0.0:
@@ -59,6 +74,7 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	if game == null:
 		return
+	_refresh_tile_bar()
 	_refresh_hand()
 	_refresh_inspector()
 	refresh_bar()
@@ -77,13 +93,14 @@ func refresh_bar() -> void:
 		Game.Phase.LOST:
 			phase_text = "DEFEAT"
 	var troops := g.troop_totals(HexMap.PLAYER)
-	_status.text = "   %s      Gold %d (+%d)      Land %d/%d      Troops %d (quota %d)      Hand %d/%d · Deck %d · Discard %d" % [
+	_status.text = "   %s      Gold %d (+%d)      Land %d/%d      Troops %d (quota %d)      Hand %d/%d" % [
 		phase_text, g.money, g.income(HexMap.PLAYER),
 		g.player_tile_count(), g.player_tile_cap(),
 		troops.x, troops.y, g.deck.hand.size(), g.hand_limit(),
-		g.deck.draw_pile.size(), g.deck.discard_pile.size(),
 	]
 	_start_button.visible = g.phase == Game.Phase.BUILD
+	_draw_pile.set_state(g.deck.draw_pile.size(), null)
+	_discard_pile.set_state(g.deck.discard_pile.size(), g.deck.discard_pile.back() if not g.deck.discard_pile.is_empty() else null)
 	_message.text = g.message if g.message_time_left > 0.0 else ""
 
 
@@ -104,12 +121,86 @@ func show_end(won: bool) -> void:
 # --- Hand --------------------------------------------------------------------
 
 func _refresh_hand() -> void:
+	var deck := game.deck
+	# Where each card sat, so cards that leave the hand fly from their slot.
+	var slots := {}
+	for v in _hand_box.get_children():
+		slots[(v as CardView).card] = Rect2(v.global_position, v.size)
 	_clear(_hand_box)
-	for i in game.deck.hand.size():
+	var fresh: Array[CardView] = []
+	for i in deck.hand.size():
+		var card := deck.hand[i]
 		var view := CardView.new()
-		view.setup(game.deck.hand[i], i + 1, i == game.selected_card, game.phase == Game.Phase.BUILD)
+		view.setup(card, i + 1, i == game.selected_card, game.card_playable_now(card))
 		view.pressed.connect(game.select_card.bind(i))
 		_hand_box.add_child(view)
+		if not _shown_hand.has(card):
+			_arriving[card] = true
+			fresh.append(view)
+		if _arriving.has(card):
+			view.modulate.a = 0.0
+	# Played and discarded cards fly to the discard pile.
+	for card in _shown_hand:
+		if not deck.hand.has(card) and deck.discard_pile.has(card) and slots.has(card):
+			_fly(card, slots[card], _discard_pile.card_rect(), 0.0, 0.3)
+	# Calamities go from the draw pile to the middle of the screen, then to the discard.
+	var shown := 0
+	for card in deck.discard_pile:
+		if not _shown_discard.has(card) and not _shown_hand.has(card):
+			_fly_calamity(card, shown * 0.6)
+			shown += 1
+	for i in fresh.size():
+		_fly_in(fresh[i], 0.08 * i + shown * 0.6)
+	_shown_hand = deck.hand.duplicate()
+	_shown_discard = deck.discard_pile.duplicate()
+
+
+## A card face that flies from one screen rect to another, then disappears.
+func _fly(card: Card, from: Rect2, to: Rect2, delay: float, time: float, vanish := true) -> Control:
+	var ghost := CardView.new()
+	ghost.setup(card, 0, false, true)
+	ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ghost.size = CardView.SIZE
+	ghost.position = from.position
+	ghost.scale = from.size / CardView.SIZE
+	ghost.visible = delay <= 0.0
+	_fly_layer.add_child(ghost)
+	var tw := ghost.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+		tw.tween_callback(ghost.show)
+	tw.tween_property(ghost, "position", to.position, time).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_property(ghost, "scale", to.size / CardView.SIZE, time)
+	if vanish:
+		tw.tween_callback(ghost.queue_free)
+	return ghost
+
+
+## A drawn card flies from the draw pile into its slot in the hand.
+func _fly_in(view: CardView, delay: float) -> void:
+	var card := view.card
+	await get_tree().process_frame
+	if not is_instance_valid(view) or not view.is_inside_tree():
+		_arriving.erase(card)
+		return
+	var ghost := _fly(card, _draw_pile.card_rect(), Rect2(view.global_position, view.size), delay, 0.35)
+	await ghost.tree_exited
+	_arriving.erase(card)
+	for v in _hand_box.get_children():
+		if (v as CardView).card == card:
+			v.modulate.a = 1.0
+
+
+## A calamity is shown big in the middle of the screen before it goes to the discard pile.
+func _fly_calamity(card: Card, delay: float) -> void:
+	var middle_size := CardView.SIZE * 1.6
+	var middle := Rect2(get_viewport().get_visible_rect().size * 0.5 - middle_size * 0.5, middle_size)
+	var ghost := _fly(card, _draw_pile.card_rect(), middle, delay, 0.35, false)
+	var tw := ghost.create_tween()
+	tw.tween_interval(delay + 0.35 + 1.1)
+	tw.tween_property(ghost, "position", _discard_pile.card_rect().position, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_property(ghost, "scale", _discard_pile.card_rect().size / CardView.SIZE, 0.35)
+	tw.tween_callback(ghost.queue_free)
 
 
 # --- Inspector ---------------------------------------------------------------
@@ -142,7 +233,10 @@ func _inspect_units() -> void:
 	for id in lord_ids:
 		var lord: Lord = g.lords.get(id)
 		if lord != null:
-			lines.append("%s's troops: %.0fs of command left" % [lord.lord_name, lord.command_time_left])
+			if g.crusading():
+				lines.append("%s's troops: unlimited command (Crusade)" % lord.lord_name)
+			else:
+				lines.append("%s's troops: %.0fs of command left" % [lord.lord_name, lord.command_time_left])
 	lines.append("")
 	lines.append("Build phase: right-click ground to post them there (vassals only on their lord's land). X sends them home.")
 	lines.append("During a wave: right-click ground to direct them.")
@@ -179,6 +273,11 @@ func _inspect_hex(hex: Vector2i) -> void:
 		lines.append("")
 		lines.append("Castle HP %d/%d · Level %d" % [castle.hp, castle.max_hp, castle.level])
 		lines.append("Garrison: " + _unit_counts(g.units_at(castle)))
+		if castle.owner_id == HexMap.PLAYER:
+			var mine: Array[String] = []
+			for r in g.player_retainers:
+				mine.append("%s (%s)" % [r.character_name, r.trait_id.capitalize()])
+			lines.append("Your champions: " + (", ".join(mine) if not mine.is_empty() else "none — play a character here"))
 	if tile_owner > 0 and g.lords.has(tile_owner):
 		var lord: Lord = g.lords[tile_owner]
 		var troops := g.troop_totals(lord.id)
@@ -193,25 +292,69 @@ func _inspect_hex(hex: Vector2i) -> void:
 		lines.append("Spends gold above %d on castle and land upgrades" % Balance.LORD_GOLD_RESERVE)
 		if lord.count_trait("steward") > 0:
 			lines.append("Pays you %d gold per phase" % (Balance.STEWARD_PAYS_YOU * lord.count_trait("steward")))
-		lines.append("Your command time per wave: %.0fs" % lord.command_duration())
+		lines.append("Your command time per wave: %.0fs" % g.vassal_command_duration(lord))
+		if lord.favor_bonus > 0.0:
+			lines.append("Favor: +%.0fs next wave" % lord.favor_bonus)
 		if lord.defiant:
 			lines.append("DEFIANT: ignores your summons next wave")
+	if _tile_actions.get_child_count() > 0:
+		lines.append("")
+		lines.append("Actions: the buttons over the tile (hover one to see what it does).")
 	_inspector_body.text = "\n".join(lines)
 
+
+# --- Tile actions ------------------------------------------------------------
+
+## Rebuilds the icon buttons over the selected tile (build phase only).
+func _refresh_tile_bar() -> void:
+	_clear(_tile_actions)
+	var g := game
+	if g.phase != Game.Phase.BUILD or not g.has_selected_hex or not g.selected_units.is_empty() or g.selected_card >= 0:
+		_tile_bar.visible = false
+		return
+	var hex := g.selected_hex
+	_tile_bar_hex = hex
+	var tile_owner := g.hex_map.owner_of(hex)
+	var castle := g.castle_at(hex)
 	if tile_owner == HexMap.NO_OWNER:
-		_add_action("Claim for yourself (%dg)" % Balance.CLAIM_COST, g.claim.bind(hex), g.can_claim(hex))
+		_tile_action(ActionButton.Icon.CLAIM, "Claim this land for yourself.\nYou get its gold and it raises troops for your nearest castle.",
+			Balance.CLAIM_COST, Game.PLAYER_COLOR, g.claim.bind(hex), g.can_claim(hex))
 		for lord in g.grantable_lords(hex):
-			_add_action("Grant to %s (%dg)" % [lord.lord_name, Balance.GRANT_COST], g.grant.bind(hex, lord), g.can_grant(hex, lord))
+			_tile_action(ActionButton.Icon.GRANT, "Grant this land to %s.\nThey get its gold and it raises troops for them." % lord.lord_name,
+				Balance.GRANT_COST, lord.color, g.grant.bind(hex, lord), g.can_grant(hex, lord))
 	elif tile_owner == HexMap.PLAYER:
 		if castle == null:
 			if g.hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL:
-				_add_action("Upgrade land to level %d (%dg)" % [g.hex_map.level_of(hex) + 1, Balance.TILE_UPGRADE_COST],
-					g.level_tile.bind(hex), g.can_level_tile(hex))
-			_add_action("Build castle (%dg)" % Balance.CASTLE_BUILD_COST, g.build_castle.bind(hex), g.can_build_castle(hex))
-			var release_text := "Release land" + (" (%dg)" % Balance.RELEASE_COST if Balance.RELEASE_COST > 0 else "")
-			_add_action(release_text, g.release.bind(hex), g.can_release(hex))
+				_tile_action(ActionButton.Icon.LEVEL, "Upgrade the land to level %d.\n%s" % [g.hex_map.level_of(hex) + 1, _level_line(hex)],
+					Balance.TILE_UPGRADE_COST, Color.WHITE, g.level_tile.bind(hex), g.can_level_tile(hex))
+			_tile_action(ActionButton.Icon.CASTLE, "Build a castle here.\nTroops can report to it, and it shoots at enemies in range.",
+				Balance.CASTLE_BUILD_COST, Color.WHITE, g.build_castle.bind(hex), g.can_build_castle(hex))
+			_tile_action(ActionButton.Icon.RELEASE, "Release this land: it lies fallow, unowned.",
+				Balance.RELEASE_COST, Color.WHITE, g.release.bind(hex), g.can_release(hex))
 		else:
-			_add_action("Upgrade castle (%dg)" % Balance.CASTLE_UPGRADE_COST, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
+			_tile_action(ActionButton.Icon.UPGRADE_CASTLE, "Upgrade the castle to level %d: more HP, harder arrows, more troops." % (castle.level + 1),
+				Balance.CASTLE_UPGRADE_COST, Color.WHITE, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
+	_tile_bar.visible = _tile_actions.get_child_count() > 0
+	_tile_bar.reset_size()
+	_place_tile_bar()
+
+
+func _tile_action(id: int, tip: String, cost: int, col: Color, callback: Callable, enabled: bool) -> void:
+	var b := ActionButton.new()
+	b.setup(id, tip, "%dg" % cost if cost > 0 else "free", col, enabled)
+	b.pressed.connect(callback)
+	_tile_actions.add_child(b)
+
+
+## Keeps the action bar floating just above the selected tile.
+func _place_tile_bar() -> void:
+	if not _tile_bar.visible or _tile_actions.get_child_count() == 0:
+		return
+	var center := game.hex_map.hex_center(_tile_bar_hex)
+	if not game.camera.is_visible_point(center, 0.9):
+		return
+	var p := game.camera.screen_point(center, 0.9)
+	_tile_bar.position = (p - Vector2(_tile_bar.size.x * 0.5, _tile_bar.size.y)).round()
 
 
 ## "Land level 2/3 (each level: +2 gold, +1 light)", or a note on castle tiles.
@@ -324,8 +467,15 @@ func _build() -> void:
 	var hand_panel := _panel()
 	_anchor(hand_panel, 0, 1, 0, 1, 10, -178, 10, -10)
 	add_child(hand_panel)
+	var hand_row := HBoxContainer.new()
+	hand_row.add_theme_constant_override("separation", 8)
+	hand_panel.add_child(hand_row)
+	_draw_pile = PileView.new(true)
+	hand_row.add_child(_draw_pile)
 	_hand_box = HBoxContainer.new()
-	hand_panel.add_child(_hand_box)
+	hand_row.add_child(_hand_box)
+	_discard_pile = PileView.new(false)
+	hand_row.add_child(_discard_pile)
 
 	# End screen
 	_end_panel = _panel()
@@ -343,12 +493,25 @@ func _build() -> void:
 
 	_build_debug_panel()
 
+	_tile_bar = _panel()
+	(_tile_bar.get_theme_stylebox("panel") as StyleBoxFlat).set_content_margin_all(5)
+	_tile_bar.visible = false
+	add_child(_tile_bar)
+	_tile_actions = HBoxContainer.new()
+	_tile_actions.add_theme_constant_override("separation", 4)
+	_tile_bar.add_child(_tile_actions)
+
 	# Selection box overlay
 	_drag_layer = Control.new()
 	_anchor(_drag_layer, 0, 0, 1, 1, 0, 0, 0, 0)
 	_drag_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_drag_layer.draw.connect(_draw_drag)
 	add_child(_drag_layer)
+
+	_fly_layer = Control.new()
+	_anchor(_fly_layer, 0, 0, 1, 1, 0, 0, 0, 0)
+	_fly_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fly_layer)
 
 
 func _build_debug_panel() -> void:

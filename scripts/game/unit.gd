@@ -61,6 +61,9 @@ var _target_line: MeshInstance3D
 var _marker: MeshInstance3D
 var _last_pos := Vector2.ZERO
 var _walk_t := 0.0
+## Height of the ground under the soldier (world units), eased so steps between tiles
+## don't pop.
+var ground_y := NAN
 var _lunge := 0.0
 
 
@@ -91,6 +94,8 @@ func hex() -> Vector2i:
 func attack_mult() -> float:
 	if owner_id > 0 and game.lords.has(owner_id):
 		return (game.lords[owner_id] as Lord).attack_mult()
+	if owner_id == HexMap.PLAYER and side == Side.FRIENDLY and game != null:
+		return game.player_attack_mult()
 	return 1.0
 
 
@@ -476,6 +481,10 @@ func _process(delta: float) -> void:
 	_sync_view(delta)
 
 
+func _ground_at(p: Vector2) -> float:
+	return game.hex_map.ground_height(p) if game != null else 0.0
+
+
 func _sync_view(delta: float) -> void:
 	_view.visible = visible
 	if not visible:
@@ -487,7 +496,9 @@ func _sync_view(delta: float) -> void:
 		_walk_t += delta * 10.0
 	_lunge = maxf(0.0, _lunge - delta)
 	var bob := absf(sin(_walk_t)) * 0.04 if moved > 0.05 else 0.0
-	_view.position = View3D.to3(position)
+	var ground := _ground_at(position)
+	ground_y = ground if is_nan(ground_y) or delta <= 0.0 else lerpf(ground_y, ground, minf(1.0, delta * 14.0))
+	_view.position = View3D.to3(position, ground_y)
 	_body.rotation.y = View3D.yaw(_facing)
 	_body.position = Vector3(_facing.x, 0, _facing.y) * (_lunge / 0.15) * 0.12 + Vector3(0, bob, 0)
 	_mat.albedo_color = color.lerp(Color.WHITE, 0.7) if _flash > 0.0 else color
@@ -504,11 +515,12 @@ func _sync_view(delta: float) -> void:
 		marker_at = post
 	_marker.visible = marker_at != Vector2.INF
 	if _marker.visible:
-		_marker.global_position = View3D.to3(marker_at, 0.02)
-		View3D.stretch_line(_order_line, View3D.to3(position, 0.03), View3D.to3(marker_at, 0.03), 0.015)
+		var marker_y := _ground_at(marker_at)
+		_marker.global_position = View3D.to3(marker_at, marker_y + 0.02)
+		View3D.stretch_line(_order_line, View3D.to3(position, ground_y + 0.03), View3D.to3(marker_at, marker_y + 0.03), 0.015)
 	else:
 		_order_line.visible = false
 	if game != null and game.debug_overlay and _target_alive():
-		View3D.stretch_line(_target_line, View3D.to3(position, 0.3), View3D.to3(target.position, 0.3), 0.012)
+		View3D.stretch_line(_target_line, View3D.to3(position, ground_y + 0.3), View3D.to3(target.position, _ground_at(target.position) + 0.3), 0.012)
 	else:
 		_target_line.visible = false

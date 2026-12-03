@@ -21,10 +21,47 @@ static var _scenes: Dictionary = {}
 static var _vertex_color_mat: StandardMaterial3D
 
 
+## Hand-made buildings (art/buildings.blend): improvements by id, and the building each
+## tile level adds by terrain (level_<terrain>_<level>).
+const BUILDING_DIR := "res://assets/models/buildings/"
+
+
+## An instance of a building model, vertex-coloured; null if there's no such file.
+static func building_model(file_name: String) -> Node3D:
+	var path := BUILDING_DIR + file_name + ".glb"
+	if not _scenes.has(path):
+		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
+	var scene: PackedScene = _scenes[path]
+	if scene == null:
+		return null
+	var node := scene.instantiate() as Node3D
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = vertex_color_material()
+	return node
+
+
+## The building a tile gains at `level` (2 or 3) for its terrain.
+static func level_model(type: int, level: int) -> Node3D:
+	return building_model("level_%s_%d" % [MODEL_NAMES.get(type, ""), level])
+
+
+static func vertex_color_material() -> StandardMaterial3D:
+	if _vertex_color_mat == null:
+		_vertex_color_mat = StandardMaterial3D.new()
+		_vertex_color_mat.vertex_color_use_as_albedo = true
+		_vertex_color_mat.roughness = 0.85
+	return _vertex_color_mat
+
+
+## The model file for a terrain and seed (it may not exist).
+static func tile_path(type: int, seed_value: int) -> String:
+	return "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+
+
 ## An instance of one of the terrain's tile models, chosen by `seed_value`; null if the
 ## terrain has no models yet.
 static func tile_model(type: int, seed_value: int) -> Node3D:
-	var path := "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+	var path := tile_path(type, seed_value)
 	if not _scenes.has(path):
 		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
 	var scene: PackedScene = _scenes[path]
@@ -32,12 +69,8 @@ static func tile_model(type: int, seed_value: int) -> Node3D:
 		return null
 	var node := scene.instantiate() as Node3D
 	# The tiles are coloured with vertex colours; the imported material ignores them.
-	if _vertex_color_mat == null:
-		_vertex_color_mat = StandardMaterial3D.new()
-		_vertex_color_mat.vertex_color_use_as_albedo = true
-		_vertex_color_mat.roughness = 0.85
 	for mi in node.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).material_override = _vertex_color_mat
+		(mi as MeshInstance3D).material_override = vertex_color_material()
 	return node
 const SNOW := Color("eef2f5")
 const WALL := Color("e8dcc0")
