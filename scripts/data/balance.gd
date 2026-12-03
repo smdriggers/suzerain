@@ -230,7 +230,7 @@ const EVENTS := {
 		"text": "Play on one of your castles: it goes up a level for free."},
 	# Decided (Dec 3): scout, favor and crusade. "anytime": playable during a wave too.
 	# Placeholder counts and sizes.
-	"scout": {"name": "Scout", "count": 2, "target": "open",
+	"scout": {"name": "Scout", "count": 5, "target": "open",
 		"short": "Reveal two tiles of unknown land.",
 		"text": "Play on an open hex touching known land: it and an open hex beside it are revealed as random terrain."},
 	"favor": {"name": "Favor", "count": 2, "target": "lord", "anytime": true,

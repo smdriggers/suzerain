@@ -608,7 +608,18 @@ func _test_ground() -> void:
 	c.level = 3
 	await process_frame
 	check(map.castle_tile_path(hill).ends_with("_3.glb"), "a castle's tile follows its level")
-	game._on_castle_fallen(c)
+	c.take_damage(c.hp)
+	await process_frame
+	check(is_instance_valid(c) and c.is_inside_tree() and game.castle_at(hill) == null and map.castle_tile_path(hill) != "", "a fallen castle stays as a ruin on its castle tile, but isn't a castle")
+	var rebuilt := game._create_castle(hill, HexMap.PLAYER, Balance.CASTLE_HP, false)
+	await process_frame
+	check(not game.ruins.has(hill) and game.castle_at(hill) == rebuilt, "building on a ruin clears it")
+	rebuilt.take_damage(rebuilt.hp)
+	var built_in := true
+	for t in [Terrain.Type.PLAINS, Terrain.Type.WOODS]:
+		for lvl in [1, 2, 3]:
+			built_in = built_in and Terrain3D.castle_tile_info(Terrain3D.castle_tile_path(t, 5, lvl)).has("castle")
+	check(built_in, "plains and woods castles are built into their tiles too")
 	# Tile actions are icon buttons floating over the selected tile.
 	game._select_hex(Vector2i(1, 0), true)
 	await process_frame

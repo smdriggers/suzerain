@@ -28,6 +28,8 @@ var deck := Deck.new()
 ## lord id -> Lord
 var lords: Dictionary = {}
 var castles: Array[Castle] = []
+## Fallen castles by hex, left standing as ruins.
+var ruins: Dictionary = {}
 var units: Array[Unit] = []
 var home_castle: Castle
 var next_lord_id := 1
@@ -290,6 +292,9 @@ func _tick_vassal_command(delta: float) -> void:
 # --- Castles -----------------------------------------------------------------
 
 func _create_castle(hex: Vector2i, owner_id: int, hp: float, home: bool) -> Castle:
+	if ruins.has(hex):
+		(ruins[hex] as Castle).queue_free()
+		ruins.erase(hex)
 	var c := Castle.new()
 	c.game = self
 	c.hex = hex
@@ -345,9 +350,11 @@ func player_castles() -> Array:
 	return out
 
 
+## A fallen castle stays on the map as a darkened ruin (its tile keeps the castle's
+## ground) until a new castle is built there; it no longer counts as a castle.
 func _on_castle_fallen(c: Castle) -> void:
 	castles.erase(c)
-	hex_map.castle_hexes.erase(c.hex)
+	ruins[c.hex] = c
 	spawn_fx(Fx.Kind.RING, c.position, Color.WHITE)
 	sfx.play("fall", c.position, 0.0)
 	if c.is_home:
@@ -368,7 +375,6 @@ func _on_castle_fallen(c: Castle) -> void:
 		for u in units_at(c):
 			u.reassign(home_castle, _idle_slot(home_castle))
 		notify("One of your castles has fallen")
-	c.queue_free()
 	state_changed.emit()
 
 
