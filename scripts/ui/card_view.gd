@@ -22,6 +22,11 @@ const TRAIT_COLORS := {
 	"herald": Color("3b6e8e"),
 	"steward": Color("4d7a3d"),
 	"bishop": Color("6b4a8e"),
+	"banneret": Color("a8892f"),
+	"woodsman": Color("2f6b45"),
+	"sergeant": Color("6e5a45"),
+	"prospector": Color("7a7f87"),
+	"pathfinder": Color("3e8a86"),
 }
 
 var card: Card
@@ -143,8 +148,9 @@ func _tooltip() -> String:
 	if card.kind == Card.Kind.IMPROVEMENT:
 		return "%s (improvement, %d gold paid by the tile's owner — a lord pays from their own gold).\n%s\nOne improvement per tile." % [
 			card.title(), card.info()["cost"], card.description()]
-	return "%s — %s. Costs %d gold.\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land: they become that lord's retainer and ride as a champion,\nor on one of your castles: they ride as your champion and the trait is yours.\nIf the champion dies, the trait is lost." % [
-		card.character_name, Balance.TRAITS[card.trait_id], Balance.CHARACTER_CARD_COST]
+	var cost := "Free." if card.play_cost() == 0 else "Costs %d gold." % card.play_cost()
+	return "%s — %s. %s\nPlay on unowned land to seat them as a lord (with a castle),\nor on a lord's land: they become that lord's retainer and ride as a champion,\nor on one of your castles: they ride as your champion and the trait is yours.\nIf the champion dies, the trait is lost." % [
+		card.character_name, Balance.TRAITS[card.trait_id], cost]
 
 
 func _round_rect(r: Rect2, col: Color) -> void:

@@ -91,12 +91,20 @@ func hex() -> Vector2i:
 	return game.hex_map.hex_at(position)
 
 
+## Captains raise every soldier's attack; a banneret, woodsman or sergeant raises
+## their own troop type's.
 func attack_mult() -> float:
+	if side != Side.FRIENDLY or game == null:
+		return 1.0
+	var mult := 1.0
 	if owner_id > 0 and game.lords.has(owner_id):
-		return (game.lords[owner_id] as Lord).attack_mult()
-	if owner_id == HexMap.PLAYER and side == Side.FRIENDLY and game != null:
-		return game.player_attack_mult()
-	return 1.0
+		mult = (game.lords[owner_id] as Lord).attack_mult()
+	elif owner_id == HexMap.PLAYER:
+		mult = game.player_attack_mult()
+	for t in Balance.TRAIT_TROOP_TYPE:
+		if Balance.TRAIT_TROOP_TYPE[t] == type:
+			mult += Balance.TRAIT_TROOP_ATTACK * game.trait_count(owner_id, t)
+	return mult
 
 
 func give_order(point: Vector2) -> void:
