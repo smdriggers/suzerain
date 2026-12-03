@@ -4,14 +4,17 @@ extends CanvasLayer
 
 ## Space between cards in the hand.
 const HAND_GAP := 4
-const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it.
+const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it. Events that
+need no tile (Harvest, Crusade, Hoard) play as soon as you click them.
 Land: any open hex touching known land.
 Character (costs gold): an unowned tile seats a new lord; a lord's tile adds a
 retainer, who fights as a champion (lose the champion, lose the trait); one of
 your castles makes them your own champion, and the trait is yours.
 Events: play when you like (some even mid-wave). Calamities strike when drawn.
 Improvements: play on an owned tile; its owner pays.
-Select a card and press Delete to discard it for a new one (costs gold).
+Each build phase, click the draw pile (or press C) for your 2 new cards;
+after those, more cost 5 gold. Free cards not taken are lost when the wave starts.
+Select a card and press Delete to discard it (free).
 
 Troops come from land: every owned tile trains its own lights, heavies and
 knights each build phase, up to its quota. Click a tile to see its quota,
@@ -20,19 +23,30 @@ claim it, or grant it to a neighbouring lord. Click your castle to upgrade it.
 Drag to select troops. In the build phase, right-click to post them somewhere;
 during a wave, right-click to direct them. Enemies wreck improvements they pass.
 Right-click one of your castles to station your troops there.
-X cancels orders. Space starts the wave. Esc clears selection.
+X cancels orders. Space starts the wave. Esc clears selection. H hides this help.
 WASD / middle-drag to pan, mouse wheel to zoom. M mutes sound. F1 for debug tools."""
 
 var game: Game
 
 var _status: Label
 var _start_button: Button
+var _help_button: Button
+var _inspector_panel: PanelContainer
+## The help text is hidden (the panel still shows what you select).
+var _help_hidden := false
 var _message: Label
+## The big countdown to the next wave, shown in the build phase.
+var _clock: Label
+var _hourglass: Hourglass
 var _hand_box: HBoxContainer
 var _inspector_title: Label
 var _inspector_body: Label
 var _inspector_buttons: VBoxContainer
 var _end_panel: PanelContainer
+## Ancient Hoard: the cards to choose from, and which ones it was built for.
+var _choice_panel: PanelContainer
+var _choice_row: HBoxContainer
+var _shown_choices: Array[Card] = []
 var _end_label: Label
 var _debug_panel: PanelContainer
 var _debug_type: OptionButton
@@ -79,7 +93,23 @@ func refresh() -> void:
 	_refresh_tile_bar()
 	_refresh_hand()
 	_refresh_inspector()
+	_refresh_choice()
 	refresh_bar()
+
+
+## Lays out an Ancient Hoard's cards; clicking one takes it into your hand.
+func _refresh_choice() -> void:
+	var choices := game.hoard_choices
+	_choice_panel.visible = not choices.is_empty()
+	if choices == _shown_choices:
+		return
+	_shown_choices = choices.duplicate()
+	_clear(_choice_row)
+	for card in choices:
+		var view := CardView.new()
+		view.setup(card, 0, false, true)
+		view.pressed.connect(game.take_hoard.bind(card))
+		_choice_row.add_child(view)
 
 
 func refresh_bar() -> void:
@@ -87,7 +117,7 @@ func refresh_bar() -> void:
 	var phase_text := ""
 	match g.phase:
 		Game.Phase.BUILD:
-			phase_text = "BUILD — %ds until wave %d/%d" % [ceili(g.build_time_left), g.wave + 1, Balance.WAVE_COUNT]
+			phase_text = "BUILD — next wave %d/%d" % [g.wave + 1, Balance.WAVE_COUNT]
 		Game.Phase.WAVE:
 			phase_text = "WAVE %d/%d — %d enemies left" % [g.wave, Balance.WAVE_COUNT, g.enemies_remaining()]
 		Game.Phase.WON:
@@ -101,9 +131,26 @@ func refresh_bar() -> void:
 		troops.x, troops.y, g.deck.hand.size(), g.hand_limit(),
 	]
 	_start_button.visible = g.phase == Game.Phase.BUILD
-	_draw_pile.set_state(g.deck.draw_pile.size(), null)
+	var offer := ""
+	if g.can_buy_draw():
+		offer = ("Take %d free" % g.free_draws) if g.free_draws > 0 else ("+1 for %dg" % Balance.DRAW_COST)
+	_draw_pile.set_state(g.deck.draw_pile.size(), null, offer)
 	_discard_pile.set_state(g.deck.discard_pile.size(), g.deck.discard_pile.back() if not g.deck.discard_pile.is_empty() else null)
 	_message.text = g.message if g.message_time_left > 0.0 else ""
+	_clock.visible = g.phase == Game.Phase.BUILD
+	if _clock.visible:
+		var secs := ceili(g.build_time_left)
+		_clock.text = "Wave %d in %d:%02d" % [g.wave + 1, secs / 60, secs % 60]
+		_hourglass.fraction = g.build_time_left / Balance.BUILD_PHASE_SECONDS
+		# Warms from parchment to amber to red as the wave nears.
+		var warn := Color("f2e6c8")
+		if secs <= 5:
+			warn = Color("ff5a4a") if int(g.build_time_left * 4.0) % 2 == 0 else Color("ffb0a0")
+		elif secs <= 10:
+			warn = Color("ffb347")
+		_clock.add_theme_color_override("font_color", warn)
+		_hourglass.sand_color = Hourglass.SAND if secs > 10 else warn
+	_hourglass.visible = _clock.visible
 
 
 func set_drag_rect(r: Rect2) -> void:
@@ -224,6 +271,7 @@ func _fly_calamity(card: Card, delay: float) -> void:
 func _refresh_inspector() -> void:
 	_clear(_inspector_buttons)
 	var g := game
+	_inspector_panel.visible = true
 	if not g.selected_units.is_empty():
 		_inspect_units()
 	elif g.selected_card >= 0 and g.selected_card < g.deck.hand.size():
@@ -233,6 +281,13 @@ func _refresh_inspector() -> void:
 	else:
 		_inspector_title.text = "Suzerain"
 		_inspector_body.text = HELP_TEXT
+		_inspector_panel.visible = not _help_hidden
+
+
+func toggle_help() -> void:
+	_help_hidden = not _help_hidden
+	_help_button.text = "Show help  [H]" if _help_hidden else "Hide help  [H]"
+	_refresh_inspector()
 
 
 func _inspect_units() -> void:
@@ -265,7 +320,7 @@ func _inspect_card(card: Card) -> void:
 	var g := game
 	_inspector_title.text = card.title()
 	_inspector_body.text = card.description() + "\n\nClick a highlighted hex to play it."
-	_add_action("Discard and draw a new card (%dg)  [Del]" % Balance.DISCARD_COST,
+	_add_action("Discard  [Del]",
 		func(): g.discard_card(g.selected_card), g.can_discard())
 
 
@@ -373,19 +428,26 @@ func _place_tile_bar() -> void:
 	_tile_bar.position = (p - Vector2(_tile_bar.size.x * 0.5, _tile_bar.size.y)).round()
 
 
-## "Land level 2/3 (each level: +2 gold, +1 light)", or a note on castle tiles.
+## "Land level 2/3 (next level: +2 gold, +1 knight)", or a note on castle tiles.
 func _level_line(hex: Vector2i) -> String:
 	var g := game
 	if g.castle_at(hex) != null:
 		return "Castle tile: upgrade the castle instead; no improvements"
-	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[g.hex_map.terrain_at(hex)]
+	var level := g.hex_map.level_of(hex)
+	if level >= Balance.TILE_MAX_LEVEL:
+		return "Land level %d/%d (fully upgraded)" % [level, Balance.TILE_MAX_LEVEL]
+	var terrain := g.hex_map.terrain_at(hex)
 	var parts: Array[String] = []
-	if bonus["gold"] > 0:
-		parts.append("+%d gold" % bonus["gold"])
+	var gold: int = Balance.TILE_LEVEL_BONUS[terrain]["gold"]
+	if gold > 0:
+		parts.append("+%d gold" % gold)
+	var step := Balance.next_level_troops(terrain, level)
 	for t in Balance.TROOP_TYPES:
-		if bonus[t] > 0:
-			parts.append("+%d %s" % [bonus[t], (Balance.UNITS[t]["name"] as String).to_lower()])
-	return "Land level %d/%d (each level: %s)" % [g.hex_map.level_of(hex), Balance.TILE_MAX_LEVEL, ", ".join(parts)]
+		var n: int = step.get(t, 0)
+		if n > 0:
+			var unit_name := (Balance.UNITS[t]["name"] as String).to_lower()
+			parts.append("+%d %s" % [n, unit_name if n == 1 else unit_name + "s"])
+	return "Land level %d/%d (next level: %s)" % [level, Balance.TILE_MAX_LEVEL, ", ".join(parts)]
 
 
 ## Per type: troops this tile has raised for its owner / quota, and turns to the next one.
@@ -450,23 +512,38 @@ func _build() -> void:
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_status)
+	_help_button = _button("Hide help  [H]", toggle_help)
+	row.add_child(_help_button)
 	_start_button = _button("Start wave  [Space]", game.start_wave)
 	row.add_child(_start_button)
 
 	# Transient message
 	_message = Label.new()
-	_anchor(_message, 0.5, 0, 0.5, 0, -400, 50, 400, 76)
+	_anchor(_message, 0.5, 0, 0.5, 0, -400, 162, 400, 188)
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_message.add_theme_font_size_override("font_size", 18)
 	_message.add_theme_color_override("font_outline_color", Color.BLACK)
 	_message.add_theme_constant_override("outline_size", 5)
 	add_child(_message)
+	_clock = Label.new()
+	_anchor(_clock, 0.5, 0, 0.5, 0, -200, 122, 200, 158)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_clock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clock.add_theme_font_size_override("font_size", 26)
+	_clock.add_theme_color_override("font_outline_color", Color.BLACK)
+	_clock.add_theme_constant_override("outline_size", 8)
+	add_child(_clock)
+	_hourglass = Hourglass.new()
+	_anchor(_hourglass, 0.5, 0, 0.5, 0, -26, 46, 26, 122)
+	_hourglass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hourglass)
 
 	# Inspector
 	var insp := _panel()
 	_anchor(insp, 1, 0, 1, 0, -360, 50, -10, 50)
 	add_child(insp)
+	_inspector_panel = insp
 	var iv := VBoxContainer.new()
 	insp.add_child(iv)
 	_inspector_title = Label.new()
@@ -488,10 +565,29 @@ func _build() -> void:
 	hand_panel.add_child(hand_row)
 	_draw_pile = PileView.new(true)
 	hand_row.add_child(_draw_pile)
+	_draw_pile.pressed.connect(func(): game.buy_draw())
 	_hand_box = HBoxContainer.new()
 	hand_row.add_child(_hand_box)
 	_discard_pile = PileView.new(false)
 	hand_row.add_child(_discard_pile)
+
+	# Ancient Hoard chooser
+	_choice_panel = _panel()
+	_anchor(_choice_panel, 0.5, 0.5, 0.5, 0.5, -330, -130, 330, 110)
+	_choice_panel.visible = false
+	add_child(_choice_panel)
+	var cv := VBoxContainer.new()
+	cv.alignment = BoxContainer.ALIGNMENT_CENTER
+	_choice_panel.add_child(cv)
+	var ct := Label.new()
+	ct.text = "Ancient Hoard — take one card back into your hand"
+	ct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ct.add_theme_font_size_override("font_size", 18)
+	cv.add_child(ct)
+	_choice_row = HBoxContainer.new()
+	_choice_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_choice_row.add_theme_constant_override("separation", 10)
+	cv.add_child(_choice_row)
 
 	# End screen
 	_end_panel = _panel()

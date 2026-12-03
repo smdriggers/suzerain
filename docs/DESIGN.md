@@ -36,15 +36,15 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 ## Cards
 
 - **Decided:** Fixed deck for the prototype. Deck-changing rules come later.
-- **Decided:** In the build phase you can discard a card from your hand for gold and draw a replacement.
-- **Event cards** are held in your hand and played when you choose. **Calamity cards** resolve the moment they're drawn and are announced with their effect; they never take a hand slot and never appear in the opening hand.
+- **Decided (Dec 3):** In the build phase you can discard a card from your hand for free (no replacement), and buy one more card from the draw pile for gold, up to your hand limit.
+- **Event cards** are held in your hand and played when you choose. Events that need no tile (Good Harvest, Crusade, Ancient Hoard) play as soon as you click the card (decided Dec 3). **Calamity cards** resolve the moment they're drawn and are announced with their effect; they never take a hand slot and never appear in the opening hand.
 - **Improvement cards** build an improvement on an owned tile (see Terrain).
 - **Land cards** — place a tile of a given terrain (see Terrain).
 - **Character cards**, two uses:
   - **Lord** — play on explored land; the character becomes a lord who owns it and gets a castle.
   - **Retainer** — play on an existing lord; enters their service, gives the lord their trait, and **takes the field as a champion** with the lord's troops. If the champion dies, the lord loses that trait.
   - **Your champion** — play on one of your own castles (decided Dec 3); they ride as your champion and the trait is yours: Marshal lances on your home tile, Castellan HP on your home castle, Captain attack for your troops, Herald command time over every vassal, Steward gold, Bishop 125% tile gold, Banneret/Woodsman/Sergeant attack for your knights/lights/heavies, Prospector mountain gold. Lose the champion, lose the trait.
-- **Decided:** At the start of every build phase (the first included) your hand is drawn up to its limit (8, +1 per reliquary). Calamities drawn on the way resolve and don't take a slot.
+- **Decided (Dec 3):** You open with 5 cards. Each later build phase brings 2 free cards, which you take by clicking the draw pile (unclaimed ones are lost when the wave starts), never past the hand limit (8, +1 per reliquary). Calamities drawn on the way resolve and don't take a slot.
 - **Open:** Specific retainer effects. (Ideas: +troop support, +money, castle defense, unit-type bonus, longer player command duration.)
 
 ## Ownership & economy
@@ -123,8 +123,9 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | How is land assigned? | Placed land starts unowned. Click a tile to **claim** it (up to your cap) or **grant** it to a lord whose land touches it. |
 | Ownership cap growth | Base 9 tiles, +3 per extra player castle (castles cost 45g). |
 | Lords upgrading | Each build phase a lord spends their gold above 20 on their own castle (first) and land (lowest level first, most troops per level), at your costs. Improvements on their land still come only from your cards; they pay for those if they can. |
-| Land levels | 25 gold per level, your own land only, max level 3. Each level above 1 adds: plains +2g and +1 light; hills +2g and +1 heavy; woods +1g and +1 light; mountains +4g. A reliquary still zeroes the tile. |
-| Castle upgrade quota | Each castle level above 1 adds 1 light to its own tile (halved with the quota cut; was 1 light + 1 heavy). |
+| Land levels | 25 gold per level, your own land only, max level 3. Gold per level: plains +2g, hills +2g, woods +1g, mountains +4g. Troops (decided Dec 3), level 2 then level 3, adding up: plains +1 heavy then +1 knight; hills +1 heavy then +1 heavy; woods +2 lights then +1 knight; mountains none. A reliquary still zeroes the tile. |
+| Wave countdown | An hourglass at the top centre during the build phase, its sand draining with the time left, and "Wave N in 0:SS" beneath it; amber under 10s, flashing red under 5s. |
+| Castle upgrade quota | Decided (Dec 3): each castle level adds the same troops a land level would on the castle's terrain (e.g. a level 3 hill castle: +2 heavies). Was 1 light per level. |
 | Where new troops appear | A lord's troops at the lord's castle; yours at your castle nearest the tile. |
 | Timers when land changes hands | Restart at a random point. |
 | Starting troops | Home: 2 lights, 1 heavy; any beyond the home tile's quota are never replaced. A new lord arrives with 1 light and 1 heavy (decided); the rest of their castle tile trains on random-start timers. |
@@ -133,7 +134,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Events (held) | Aid ×2 (a lord pays you up to 30g), Muster ×2 (a tile trains 2 turns at once), Good Harvest ×2 (+3g per plains you own), Fortify ×1 (castle full repair, +50 max HP), and one free upgrade each: Drain the Fields (plains), Terrace the Hills (hills), Coppice the Woods (woods), Sink a Shaft (mountains), Master Mason (one of your castles). Scout ×2 (an open hex and one beside it are revealed as random terrain), and two that can be played mid-wave as well (decided Dec 3): Favor ×2 (+15s command of one lord) and Crusade ×1 (no command limit on any vassal for a wave). Free to play. |
 | Calamities (instant) | Pay Your Vassals ×2 (10g to each lord), Defiant Vassal ×2 (a random lord gives no command time next wave), Desertion ×1 (a tenth of your troops, at least one). |
 | Improvements | One per tile. Church 20g (lights/heavies train 1.5× faster; 2g tithe per phase), Manor Houses 25g (+1 knight slot), Smithy 25g (+25% attack) and Armorer 25g (+25% HP) for heavies and knights raised on that tile, Mine 20g (+6g), Lumber Camp 15g (+5g), Reliquary 20g. Improvements stay with the tile when it changes hands. |
-| Discard | 5 gold per card swapped. |
+| Discard / buy | Discards are free. An extra card from the draw pile costs 5 gold. |
 | Improvements under attack (decided: enemies attack them) | 80 HP; enemies passing within 70 px stop to wreck them, dealing half damage as to castles; they repair 25% per build phase. Destroyed improvements are gone (a reliquary's gold and troops return). Mines on mountains can't be reached. |
 | Champions | Mounted. HP 180, attack 26, cooldown 1.0, speed 85 — more HP and attack than a knight (decided; numbers are placeholders); no counter or favoured terrain. Bound to the lord's castle, under the vassal leash. |
 | Terrain | Gold: plains 4, hills 10, woods 2, mountains 8. Speed: plains ×1.2, hills ×0.75, woods ×0.7. Favoured-unit bonus ×1.5. |
@@ -141,8 +142,9 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Vassal leash | Vassals fight enemies on their lord's land or attacking them, and drop the chase more than 1 hex from that land. |
 | Between waves | Surviving soldiers heal fully; castles repair 25%; dead soldiers stay dead. |
 | Character arrivals | Decided Dec 3: however they're played (lord, retainer or your champion), Roland brings 2 plains cards, Daffyd 2 woods, Douglass 2 hills, Frederick 3 mountains — added to your hand as one-offs that leave the deck once played. Tristan is free and reveals the two unknown hexes nearest where he's played (ties: farthest from your home castle, then clockwise from north). |
-| Deck mix | 96 land (36 plains, 24 hills, 24 woods, 12 mountains; doubled Dec 3), 11 characters (one per trait), 20 events (5 Scout), 5 calamities, 11 improvements (1 Reliquary): 143 cards. Land is the most common card, characters rare (decided); counts are placeholders. |
-| Draws | Hand refills to its limit (8, +1 per reliquary) every build phase, the first included. Discard reshuffles when the deck runs out. |
+| Ancient Hoard | Decided Dec 3: play anywhere in the build phase; five random cards from the discard pile (never calamities) are laid out and you take one into your hand. Nothing else can be played, and the wave can't start, until you choose. Two in the deck. |
+| Deck mix | 96 land (36 plains, 24 hills, 24 woods, 12 mountains; doubled Dec 3), 11 characters (one per trait), 22 events (5 Scout, 2 Ancient Hoard), 5 calamities, 11 improvements (1 Reliquary): 145 cards. Land is the most common card, characters rare (decided); counts are placeholders. |
+| Draws | Open with 5; 2 free per later build phase (click the draw pile to take them), up to the hand limit (8, +1 per reliquary). Discard reshuffles when the deck runs out. |
 | Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
 | Response radius | Player troops respond to spotted enemies within 4 hexes of their castle. |
 | Defender in a split fight | The friendly side's hex (the side holding the land). |
