@@ -134,7 +134,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Improvements | One per tile. Church 20g (lights/heavies train 1.5× faster; 2g tithe per phase), Intensive Agriculture 25g (+1 knight slot), Smithy 25g (+25% attack) and Armorer 25g (+25% HP) for heavies and knights raised on that tile, Mine 20g (+6g), Lumber Camp 15g (+5g), Reliquary 20g. Improvements stay with the tile when it changes hands. |
 | Discard | 5 gold per card swapped. |
 | Improvements under attack (decided: enemies attack them) | 80 HP; enemies passing within 70 px stop to wreck them, dealing half damage as to castles; they repair 25% per build phase. Destroyed improvements are gone (a reliquary's gold and troops return). Mines on mountains can't be reached. |
-| Champions | HP 180, attack 14, cooldown 1.0, speed 75; no counter or favoured terrain. Bound to the lord's castle, under the vassal leash. |
+| Champions | Mounted. HP 180, attack 26, cooldown 1.0, speed 85 — more HP and attack than a knight (decided; numbers are placeholders); no counter or favoured terrain. Bound to the lord's castle, under the vassal leash. |
 | Terrain | Gold: plains 4, hills 10, woods 2, mountains 8. Speed: plains ×1.2, hills ×0.75, woods ×0.7. Favoured-unit bonus ×1.5. |
 | Retainer effects | Marshal (+1 lance: 1 knight, 1 heavy, 2 lights of quota — halved with the quota cut, was 1/2/4 — trained by the lord's castle tile), Castellan (+100 castle HP), Captain (+20% attack — renamed from "Champion" so it isn't confused with champion units), Herald (+8s command time), Steward (pays you 6 gold per phase). A lord's own trait applies too. |
 | Vassal leash | Vassals fight enemies on their lord's land or attacking them, and drop the chase more than 1 hex from that land. |

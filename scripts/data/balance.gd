@@ -70,10 +70,11 @@ const UNITS := {
 		"terrain": Terrain.Type.PLAINS,
 	},
 	# DECIDED: every retainer takes the field as a champion with their lord's troops.
-	# If the champion dies, the lord loses that retainer's trait. Stats are placeholders.
+	# If the champion dies, the lord loses that retainer's trait. DECIDED: champions are
+	# mounted and out-hit and outlast knights; exact numbers are placeholders.
 	UnitType.CHAMPION: {
 		"name": "Champion", "letter": "C", "train_turns": 0,
-		"hp": 180.0, "attack": 14.0, "cooldown": 1.0, "speed": 75.0,
+		"hp": 180.0, "attack": 26.0, "cooldown": 1.0, "speed": 85.0,
 		"terrain": -1,
 	},
 }
