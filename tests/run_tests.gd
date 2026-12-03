@@ -32,6 +32,8 @@ func _run() -> void:
 	await _test_game()
 	print("== spawn slots")
 	await _test_no_mountain_slots()
+	print("== 3d view")
+	await _test_view()
 	print("\n%d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -519,6 +521,26 @@ func _test_no_mountain_slots() -> void:
 		sorted = sorted and queue[i]["at"] >= queue[i - 1]["at"]
 	check(queue.size() == Waves.size(12) and sorted, "spawn queue holds the wave in arrival order")
 	check(last >= (Waves.size(12) / 4 - 1) * Balance.SPAWN_INTERVAL - Balance.SPAWN_JITTER, "wave 12 trickles in over time")
+	game.queue_free()
+	await process_frame
+
+
+## The 3D camera maps screen clicks onto the map, and soldiers are picked on screen.
+func _test_view() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var cam := game.camera
+	var p := game.hex_map.hex_center(Vector2i(2, -1)) + Vector2(7, -3)
+	var back := cam.ground_point(cam.screen_point(p))
+	check(back != Vector2.INF and back.distance_to(p) < 0.5, "screen <-> ground roundtrip")
+	var u: Unit = game.friendlies()[0]
+	var screen := cam.screen_point(u.position, Game.PICK_HEIGHT)
+	check(game._friendly_at(screen) != null, "clicking a soldier's body picks a soldier")
+	check(game._friendly_at(screen + Vector2(300, 300)) == null, "clicking empty ground picks no soldier")
+	game._box_select(root.get_visible_rect())
+	check(game.selected_units.size() == game.friendlies().size(), "box over the whole screen selects every visible soldier")
 	game.queue_free()
 	await process_frame
 

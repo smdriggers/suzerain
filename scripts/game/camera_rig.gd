@@ -1,12 +1,27 @@
-extends Camera2D
-## Pan with WASD / arrow keys or middle-mouse drag; zoom with the mouse wheel.
+class_name CameraRig
+extends Camera3D
+## Angled strategy camera over the map. Pan with WASD / arrow keys or middle-mouse drag;
+## zoom with the mouse wheel (moves the camera in and out along its view line).
 
-const PAN_SPEED := 700.0
+const PITCH_DEG := 55.0
+const PAN_SPEED := 17.0
 const ZOOM_STEP := 1.1
-const MIN_ZOOM := 0.4
-const MAX_ZOOM := 2.5
+const MIN_DISTANCE := 7.0
+const MAX_DISTANCE := 42.0
+const START_DISTANCE := 17.0
+
+## Point on the ground (world units) the camera looks at.
+var focus := Vector3.ZERO
+var distance := START_DISTANCE
 
 var _dragging := false
+
+
+func _ready() -> void:
+	fov = 40.0
+	near = 0.1
+	far = 200.0
+	_apply()
 
 
 func _process(delta: float) -> void:
@@ -22,8 +37,9 @@ func _process(delta: float) -> void:
 	if dir != Vector2.ZERO:
 		# Use unscaled time so debug slow-motion doesn't slow the camera.
 		var real_delta := delta / maxf(Engine.time_scale, 0.01)
-		position += dir.normalized() * PAN_SPEED * real_delta / zoom.x
-		_clamp()
+		var step := dir.normalized() * PAN_SPEED * real_delta * distance / START_DISTANCE
+		focus += Vector3(step.x, 0, step.y)
+		_apply()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -32,19 +48,50 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_dragging = mb.pressed
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_set_zoom(zoom.x * ZOOM_STEP)
+			distance = clampf(distance / ZOOM_STEP, MIN_DISTANCE, MAX_DISTANCE)
+			_apply()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_set_zoom(zoom.x / ZOOM_STEP)
+			distance = clampf(distance * ZOOM_STEP, MIN_DISTANCE, MAX_DISTANCE)
+			_apply()
 	elif event is InputEventMouseMotion and _dragging:
-		position -= (event as InputEventMouseMotion).relative / zoom.x
-		_clamp()
+		# Keep the ground point under the cursor under the cursor.
+		var mm := event as InputEventMouseMotion
+		var before := _ground(mm.position - mm.relative)
+		var after := _ground(mm.position)
+		if before != Vector3.INF and after != Vector3.INF:
+			focus += before - after
+			_apply()
 
 
-func _set_zoom(z: float) -> void:
-	z = clampf(z, MIN_ZOOM, MAX_ZOOM)
-	zoom = Vector2(z, z)
+## The map position (2D game coordinates) under a screen point; Vector2.INF if the
+## ray misses the ground.
+func ground_point(screen: Vector2) -> Vector2:
+	var p := _ground(screen)
+	return Vector2.INF if p == Vector3.INF else View3D.to2(p)
 
 
-func _clamp() -> void:
-	var limit := Balance.MAP_RADIUS * Balance.HEX_SIZE * 1.8
-	position = position.limit_length(limit)
+## Where a map position (at `height` world units up) appears on screen.
+func screen_point(map_pos: Vector2, height := 0.0) -> Vector2:
+	return unproject_position(View3D.to3(map_pos, height))
+
+
+func is_visible_point(map_pos: Vector2, height := 0.0) -> bool:
+	return not is_position_behind(View3D.to3(map_pos, height))
+
+
+func _ground(screen: Vector2) -> Vector3:
+	var origin := project_ray_origin(screen)
+	var normal := project_ray_normal(screen)
+	if absf(normal.y) < 0.0001:
+		return Vector3.INF
+	var t := -origin.y / normal.y
+	return Vector3.INF if t < 0.0 else origin + normal * t
+
+
+func _apply() -> void:
+	var limit := Balance.MAP_RADIUS * 1.8
+	var flat := Vector2(focus.x, focus.z).limit_length(limit)
+	focus = Vector3(flat.x, 0, flat.y)
+	var pitch := deg_to_rad(PITCH_DEG)
+	position = focus + Vector3(0, sin(pitch), cos(pitch)) * distance
+	look_at(focus, Vector3.UP)

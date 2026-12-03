@@ -106,9 +106,10 @@ Follows the prototype plan in [DESIGN.md](DESIGN.md). Items marked **⚠ open** 
 
 ## Phase 4 — Polish
 
-- [x] Placeholder art, drawn in code: textured terrain, fog wisps, unit silhouettes per type (spear / shield / lance) that face their target, hit flash, sparks, death puffs, castles with towers that grow per level and owner banners
+- [x] 3D view over the 2D simulation: angled camera (pan, zoom, drag), ground-plane mouse picking, screen-space unit selection and box select, positional 3D sound
+- [x] Placeholder 3D art from primitives: hex tiles with terrain props (grass, hills, trees, snow-capped peaks), owner borders, level cottages, castles with towers that grow per level and owner banners, improvements with badges, soldier models per type (spear / shield / horse and lance / champion) that face their target, walk bob and strike lunge, hit flash, sparks, death puffs, castle-fall rings, billboard health bars
 - [x] Procedural sound effects (synthesized at startup, positional, rate-limited; M to mute)
 - [x] Card faces: title, terrain art or character crest, yields or trait, hotkey, tooltip
 - [ ] Deck-changing rules between waves — **your design call**
-- [ ] Real art and sound assets
+- [ ] Real art and sound assets (3D models from Blender as `.glb`)
 - [~] Balance pass: a scripted "smart" bot now reaches waves 6–11 (see README). Needs human playtesting to set the real difficulty target.

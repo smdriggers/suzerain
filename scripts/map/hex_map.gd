@@ -1,6 +1,6 @@
 class_name HexMap
 extends Node2D
-## Placed tiles, ownership, pathfinding, and placeholder map rendering.
+## Placed tiles, ownership, pathfinding, and the placeholder 3D board.
 ## Terrain is tracked per hex; units move fluidly, using the hex graph only to route around mountains.
 
 enum Hover { NONE, NEUTRAL, VALID, INVALID }
@@ -12,6 +12,11 @@ const HOME := Vector2i.ZERO
 const FOG_COLOR := Color("1c1f26")
 const EDGE_FOG_COLOR := Color("2c2026")
 const PLAYABLE_COLOR := Color("3a4152")
+## 3D board: tile thickness, how far fog sits below explored land, and how high
+## borders and highlights float above a tile (all in world units; a hex is 1 across).
+const TILE_DEPTH := 0.3
+const FOG_DROP := 0.06
+const RING_HEIGHT := 0.012
 const HOVER_COLORS := {
 	Hover.NEUTRAL: Color(1, 1, 1, 0.5),
 	Hover.VALID: Color("7ee07a"),
@@ -38,6 +43,14 @@ var has_selection := false
 
 var _astar := AStar2D.new()
 var _ids: Dictionary = {}
+
+var _view: Node3D
+var _view_sig := 0
+## Vector2i -> Node3D for that hex, and the state it was last built from.
+var _hex_nodes: Dictionary = {}
+var _hex_keys: Dictionary = {}
+var _hover_ring: MeshInstance3D
+var _select_ring: MeshInstance3D
 
 
 func _init() -> void:
@@ -148,12 +161,10 @@ func place_tile(hex: Vector2i, terrain: int, tile_owner: int = NO_OWNER) -> void
 	owners[hex] = tile_owner
 	if _ids.has(hex):
 		_astar.set_point_disabled(_ids[hex], not Terrain.is_passable(terrain))
-	queue_redraw()
 
 
 func set_tile_owner(hex: Vector2i, id: int) -> void:
 	owners[hex] = id
-	queue_redraw()
 
 
 func set_hover(hex: Vector2i, state: int) -> void:
@@ -161,96 +172,90 @@ func set_hover(hex: Vector2i, state: int) -> void:
 		return
 	hover_hex = hex
 	hover_state = state
-	queue_redraw()
 
 
 func set_selected(hex: Vector2i, on: bool) -> void:
 	selected_hex = hex
 	has_selection = on
-	queue_redraw()
 
 
-# --- Rendering ---------------------------------------------------------------
-
-func _draw() -> void:
-	var outline := HexCoord.corners(hex_size)
-	var inner := HexCoord.corners(hex_size - 4.0)
-	for hex in HexCoord.in_radius(HOME, map_radius):
-		var center := hex_center(hex)
-		var color := FOG_COLOR
-		if is_placed(hex):
-			color = Terrain.COLORS[tiles[hex]]
-		elif can_place(hex):
-			color = PLAYABLE_COLOR
-		elif HexCoord.distance(HOME, hex) == map_radius:
-			color = EDGE_FOG_COLOR
-		draw_colored_polygon(_shifted(outline, center), color)
-		if is_placed(hex):
-			# Soft bevel: lighter inner rim.
-			draw_polyline(_closed(HexCoord.corners(hex_size - 1.5), center), color.lightened(0.12), 2.0)
-		else:
-			_draw_fog_texture(hex, center)
-		draw_polyline(_closed(outline, center), Color(0, 0, 0, 0.35), 1.0)
-		if is_placed(hex):
-			Terrain.draw_art(self, tiles[hex], center, hex_size / 40.0, hash(hex))
-			var tile_owner := owner_of(hex)
-			if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
-				draw_polyline(_closed(inner, center), owner_colors[tile_owner], 3.0)
-			_draw_level_houses(hex, level_of(hex), center)
-	if hover_state != Hover.NONE and is_in_bounds(hover_hex):
-		draw_polyline(_closed(outline, hex_center(hover_hex)), HOVER_COLORS[hover_state], 2.5)
-	if has_selection:
-		draw_polyline(_closed(HexCoord.corners(hex_size + 2.0), hex_center(selected_hex)), Color.WHITE, 3.0)
-
+# --- Rendering (3D) ----------------------------------------------------------
 
 func level_of(hex: Vector2i) -> int:
 	return levels.get(hex, 1)
 
 
-## A little house per level above 1 (none at level 1), spread across the tile: on
-## opposite sides of the middle (where an improvement sits), turned a little per tile.
-func _draw_level_houses(hex: Vector2i, level: int, center: Vector2) -> void:
+## Rebuilds the 3D look of any hex whose state changed since the last frame.
+func _process(_delta: float) -> void:
+	if _view == null:
+		_build_view()
+	var sig := [tiles, owners, levels, owner_colors].hash()
+	if sig != _view_sig:
+		_view_sig = sig
+		for hex in HexCoord.in_radius(HOME, map_radius):
+			var key := _hex_key(hex)
+			if _hex_keys.get(hex) != key:
+				_hex_keys[hex] = key
+				_rebuild_hex(hex)
+	_hover_ring.visible = hover_state != Hover.NONE and is_in_bounds(hover_hex)
+	if _hover_ring.visible:
+		_hover_ring.position = View3D.to3(hex_center(hover_hex), RING_HEIGHT * 2.0)
+		_hover_ring.material_override = View3D.mat(HOVER_COLORS[hover_state], true)
+	_select_ring.visible = has_selection
+	if has_selection:
+		_select_ring.position = View3D.to3(hex_center(selected_hex), RING_HEIGHT * 3.0)
+
+
+func _build_view() -> void:
+	_view = Node3D.new()
+	_view.name = "View3D"
+	add_child(_view)
+	# Dark ground under the board, seen through the gaps between tiles.
+	var ground := View3D.part(_view, View3D.cylinder(1.0, 1.0, 0.1, 6), View3D.mat(Color("0e1014")), Vector3(0, -TILE_DEPTH, 0))
+	ground.scale = Vector3(map_radius * 2.2, 1, map_radius * 2.2)
+	ground.rotation.y = PI / 6.0
+	_hover_ring = View3D.part(_view, View3D.hex_ring(0.98, 0.86), View3D.mat(Color.WHITE, true))
+	_hover_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_select_ring = View3D.part(_view, View3D.hex_ring(1.06, 0.9), View3D.mat(Color.WHITE, true))
+	_select_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Everything that changes how a hex looks.
+func _hex_key(hex: Vector2i) -> Array:
+	if is_placed(hex):
+		var tile_owner := owner_of(hex)
+		var col: Color = owner_colors.get(tile_owner, Color.TRANSPARENT) if tile_owner != NO_OWNER else Color.TRANSPARENT
+		return [tiles[hex], col, level_of(hex)]
+	if can_place(hex):
+		return ["playable"]
+	return ["edge" if HexCoord.distance(HOME, hex) == map_radius else "fog"]
+
+
+func _rebuild_hex(hex: Vector2i) -> void:
+	if _hex_nodes.has(hex):
+		(_hex_nodes[hex] as Node3D).queue_free()
+	var root := Node3D.new()
+	root.position = View3D.to3(hex_center(hex))
+	_view.add_child(root)
+	_hex_nodes[hex] = root
+	var tile_r := (hex_size - 1.5) * View3D.SCALE
+	if not is_placed(hex):
+		var color := PLAYABLE_COLOR if can_place(hex) else (EDGE_FOG_COLOR if HexCoord.distance(HOME, hex) == map_radius else FOG_COLOR)
+		# Fog sits a little lower than explored land.
+		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(color), Vector3(0, -FOG_DROP, 0))
+		return
+	var terrain: int = tiles[hex]
+	View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(Terrain.COLORS[terrain]))
+	var art := Node3D.new()
+	art.rotation.y = float(absi(hash(hex)) % 6) * PI / 3.0
+	root.add_child(art)
+	Terrain3D.decorate(art, terrain, hash(hex))
+	var tile_owner := owner_of(hex)
+	if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
+		var ring := View3D.part(root, View3D.hex_ring(tile_r - 0.02, tile_r - 0.12), View3D.mat(owner_colors[tile_owner], true), Vector3(0, RING_HEIGHT, 0))
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# A cottage per level above 1, on opposite sides of the middle (where an improvement sits).
 	var turn := float(absi(hash(hex)) % 360) * PI / 180.0
-	for i in level - 1:
+	for i in level_of(hex) - 1:
 		var dir := Vector2.RIGHT.rotated(turn + i * PI)
-		_draw_house(center + Vector2(dir.x * 0.58, dir.y * 0.46) * hex_size + Vector2(0, 5))
-
-
-## A cottage: wall, roof, door. `p` is the middle of its floor line.
-func _draw_house(p: Vector2) -> void:
-	var s := hex_size / 40.0
-	var ink := Color("2b2118")
-	var wall := PackedVector2Array([p + Vector2(-6, 0) * s, p + Vector2(6, 0) * s, p + Vector2(6, -7) * s, p + Vector2(-6, -7) * s])
-	var roof := PackedVector2Array([p + Vector2(-8, -6.5) * s, p + Vector2(8, -6.5) * s, p + Vector2(0, -13) * s])
-	draw_colored_polygon(PackedVector2Array([p + Vector2(-6, 1) * s, p + Vector2(8, 1) * s, p + Vector2(8, -1) * s, p + Vector2(-6, -1) * s]), Color(0, 0, 0, 0.25))
-	draw_colored_polygon(wall, Color("e8dcc0"))
-	draw_colored_polygon(roof, Color("b0502e"))
-	var w := wall.duplicate()
-	w.append(wall[0])
-	draw_polyline(w, ink, 1.2)
-	var r := roof.duplicate()
-	r.append(roof[0])
-	draw_polyline(r, ink, 1.2)
-	draw_rect(Rect2(p + Vector2(-1.5, -4.5) * s, Vector2(3, 4.5) * s), ink)
-
-
-## Faint wisps so fog reads as cloud rather than a flat void.
-func _draw_fog_texture(hex: Vector2i, c: Vector2) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(hex) + 7
-	for i in 3:
-		var p := c + Vector2(rng.randf_range(-18, 18), rng.randf_range(-16, 16))
-		draw_arc(p, rng.randf_range(5, 10), PI, TAU, 8, Color(1, 1, 1, 0.035), 3.0)
-
-
-func _shifted(points: PackedVector2Array, offset: Vector2) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	for p in points:
-		out.append(p + offset)
-	return out
-
-
-func _closed(points: PackedVector2Array, offset: Vector2) -> PackedVector2Array:
-	var out := _shifted(points, offset)
-	out.append(out[0])
-	return out
+		Terrain3D.house(root, Vector3(dir.x * 0.58, 0, dir.y * 0.5), -turn)
