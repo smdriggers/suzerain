@@ -381,8 +381,29 @@ func _separate() -> void:
 
 # --- 3D view -----------------------------------------------------------------
 
-const STEEL := Color("d8dde3")
-const GOLD := Color("f2d36b")
+## Hand-made models (art/units.blend), facing +X. "<Name>_Team" meshes take the owner's
+## colour; everything else is vertex-coloured.
+const MODEL_PATHS := {
+	Balance.UnitType.LIGHT: "res://assets/models/units/light.glb",
+	Balance.UnitType.HEAVY: "res://assets/models/units/heavy.glb",
+	Balance.UnitType.KNIGHT: "res://assets/models/units/knight.glb",
+	Balance.UnitType.CHAMPION: "res://assets/models/units/champion.glb",
+}
+## Top of each model's head (helmet, plume or crown), in world units.
+const MODEL_TOPS := {
+	Balance.UnitType.LIGHT: 0.53,
+	Balance.UnitType.HEAVY: 0.57,
+	Balance.UnitType.KNIGHT: 0.83,
+	Balance.UnitType.CHAMPION: 0.82,
+}
+
+static var _scenes: Dictionary = {}
+static var _vc_mat: StandardMaterial3D
+static var _vc_flash_mat: StandardMaterial3D
+
+## Vertex-coloured meshes of the model, swapped to a bright material while hit.
+var _vc_meshes: Array[MeshInstance3D] = []
+var _flashing := false
 
 
 func _ready() -> void:
@@ -395,7 +416,7 @@ func _ready() -> void:
 	_select_ring = View3D.part(_view, View3D.torus(0.26, 0.31), View3D.mat(Color.WHITE, true), Vector3(0, 0.02, 0))
 	_select_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_hp_bar = HpBar3D.new(0.4)
-	_hp_bar.position = Vector3(0, 0.85 if type == Balance.UnitType.KNIGHT else 0.7, 0)
+	_hp_bar.position = Vector3(0, MODEL_TOPS[type] + 0.14, 0)
 	_view.add_child(_hp_bar)
 	_order_line = View3D.new_line(_view, Color(1, 1, 1, 0.35))
 	_target_line = View3D.new_line(_view, Color(color, 0.7))
@@ -406,57 +427,49 @@ func _ready() -> void:
 	_sync_view(0.0)
 
 
-## The soldier's model, facing local +X. Height ~0.5 world units (a hex is 1 across).
+static func _model_scene(unit_type: int) -> PackedScene:
+	if not _scenes.has(unit_type):
+		_scenes[unit_type] = load(MODEL_PATHS[unit_type])
+	return _scenes[unit_type]
+
+
+static func _vertex_color_mat(bright: bool) -> StandardMaterial3D:
+	if _vc_mat == null:
+		_vc_mat = StandardMaterial3D.new()
+		_vc_mat.vertex_color_use_as_albedo = true
+		_vc_mat.roughness = 0.8
+		_vc_flash_mat = _vc_mat.duplicate()
+		_vc_flash_mat.emission_enabled = true
+		_vc_flash_mat.emission = Color(1, 1, 1)
+		_vc_flash_mat.emission_energy_multiplier = 0.6
+	return _vc_flash_mat if bright else _vc_mat
+
+
+## The soldier's model, facing local +X. About 0.55 world units tall (mounted knights and
+## champions about 0.85).
 func _build_model() -> void:
-	var b := _body
-	match type:
-		Balance.UnitType.LIGHT:
-			# Spearman: slim body, helmet, long spear held forward.
-			View3D.part(b, View3D.capsule(0.1, 0.4), _mat, Vector3(0, 0.2, 0))
-			View3D.part(b, View3D.sphere(0.075, 8), View3D.mat(STEEL), Vector3(0, 0.42, 0))
-			var spear := View3D.part(b, View3D.cylinder(0.012, 0.012, 0.62, 4), View3D.mat(Color("7a5230")), Vector3(0.12, 0.3, 0.08))
-			spear.rotation.z = -PI * 0.5 + 0.35
-			View3D.part(spear, View3D.cylinder(0.0, 0.03, 0.08, 4), View3D.mat(STEEL), Vector3(0, 0.35, 0))
-		Balance.UnitType.HEAVY:
-			# Shieldbearer: stocky body, big shield in front, short sword.
-			View3D.part(b, View3D.capsule(0.13, 0.42), _mat, Vector3(0, 0.21, 0))
-			View3D.part(b, View3D.sphere(0.08, 8), View3D.mat(STEEL), Vector3(0, 0.44, 0))
-			var shield := View3D.part(b, View3D.box(Vector3(0.04, 0.3, 0.24)), _mat, Vector3(0.15, 0.22, -0.02))
-			View3D.part(shield, View3D.box(Vector3(0.02, 0.24, 0.04)), View3D.mat(color.darkened(0.35)), Vector3(0.022, 0, 0))
-			var sword := View3D.part(b, View3D.box(Vector3(0.24, 0.025, 0.012)), View3D.mat(STEEL), Vector3(0.14, 0.2, 0.15))
-			sword.rotation.z = 0.25
-		Balance.UnitType.KNIGHT:
-			# Knight: horse with a caparison in the owner's colour, rider, couched lance, plume.
-			var horse := View3D.mat(Color("6b4a32"))
-			View3D.part(b, View3D.box(Vector3(0.44, 0.16, 0.16)), _mat, Vector3(0, 0.26, 0))
-			View3D.part(b, View3D.box(Vector3(0.1, 0.18, 0.09)), horse, Vector3(0.24, 0.36, 0)).rotation.z = -0.5
-			View3D.part(b, View3D.box(Vector3(0.14, 0.07, 0.08)), horse, Vector3(0.31, 0.43, 0))
-			for x in [-0.15, 0.15]:
-				for z in [-0.05, 0.05]:
-					View3D.part(b, View3D.box(Vector3(0.04, 0.2, 0.04)), horse, Vector3(x, 0.1, z))
-			View3D.part(b, View3D.capsule(0.08, 0.3), _mat, Vector3(-0.03, 0.47, 0))
-			View3D.part(b, View3D.sphere(0.065, 8), View3D.mat(STEEL), Vector3(-0.03, 0.64, 0))
-			View3D.part(b, View3D.cylinder(0.0, 0.03, 0.12, 4), View3D.mat(GOLD), Vector3(-0.05, 0.74, 0))
-			var lance := View3D.part(b, View3D.cylinder(0.008, 0.02, 0.8, 5), View3D.mat(Color("c9a86a")), Vector3(0.22, 0.5, 0.09))
-			lance.rotation.z = -PI * 0.5 + 0.12
-		Balance.UnitType.CHAMPION:
-			# Champion: big, gold-trimmed, sword raised, their initial overhead.
-			View3D.part(b, View3D.capsule(0.15, 0.55), _mat, Vector3(0, 0.275, 0))
-			View3D.part(b, View3D.torus(0.13, 0.17), View3D.mat(GOLD), Vector3(0, 0.3, 0))
-			View3D.part(b, View3D.sphere(0.09, 8), View3D.mat(GOLD), Vector3(0, 0.58, 0))
-			var sword := View3D.part(b, View3D.box(Vector3(0.03, 0.42, 0.015)), View3D.mat(STEEL), Vector3(0.12, 0.5, 0.17))
-			sword.rotation.z = -0.4
-			var label := Label3D.new()
-			label.text = letter
-			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			label.font_size = 64
-			label.outline_size = 14
-			label.pixel_size = 0.004
-			label.position = Vector3(0, 0.95, 0)
-			_view.add_child(label)
+	var model := _model_scene(type).instantiate() as Node3D
+	_body.add_child(model)
+	for n in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.name.ends_with("_Team"):
+			mi.material_override = _mat
+		else:
+			mi.material_override = _vertex_color_mat(false)
+			_vc_meshes.append(mi)
+	if type == Balance.UnitType.CHAMPION:
+		# Champions carry their initial overhead.
+		var label := Label3D.new()
+		label.text = letter
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = 64
+		label.outline_size = 14
+		label.pixel_size = 0.004
+		label.position = Vector3(0, MODEL_TOPS[type] + 0.3, 0)
+		_view.add_child(label)
 	if side == Side.ENEMY:
 		# Enemies wear a dark crest so they read apart from red lords at a glance.
-		View3D.part(b, View3D.box(Vector3(0.18, 0.04, 0.03)), View3D.mat(Color("2a1a1a")), Vector3(0, 0.52 if type != Balance.UnitType.KNIGHT else 0.72, 0))
+		View3D.part(_body, View3D.box(Vector3(0.18, 0.04, 0.03)), View3D.mat(Color("2a1a1a")), Vector3(0, MODEL_TOPS[type], 0))
 
 
 func _process(delta: float) -> void:
@@ -478,6 +491,10 @@ func _sync_view(delta: float) -> void:
 	_body.rotation.y = View3D.yaw(_facing)
 	_body.position = Vector3(_facing.x, 0, _facing.y) * (_lunge / 0.15) * 0.12 + Vector3(0, bob, 0)
 	_mat.albedo_color = color.lerp(Color.WHITE, 0.7) if _flash > 0.0 else color
+	if (_flash > 0.0) != _flashing:
+		_flashing = _flash > 0.0
+		for mi in _vc_meshes:
+			mi.material_override = _vertex_color_mat(_flashing)
 	_select_ring.visible = selected
 	_hp_bar.set_fraction(hp / max_hp, Color("6fd86f"))
 	var marker_at := Vector2.INF

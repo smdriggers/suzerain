@@ -285,6 +285,7 @@ func _create_castle(hex: Vector2i, owner_id: int, hp: float, home: bool) -> Cast
 	c.fallen.connect(_on_castle_fallen)
 	castle_layer.add_child(c)
 	castles.append(c)
+	hex_map.castle_hexes[hex] = true
 	return c
 
 
@@ -328,6 +329,7 @@ func player_castles() -> Array:
 
 func _on_castle_fallen(c: Castle) -> void:
 	castles.erase(c)
+	hex_map.castle_hexes.erase(c.hex)
 	spawn_fx(Fx.Kind.RING, c.position, Color.WHITE)
 	sfx.play("fall", c.position, 0.0)
 	if c.is_home:
