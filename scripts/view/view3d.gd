@@ -184,7 +184,8 @@ static func stretch_line(line: MeshInstance3D, a: Vector3, b: Vector3, width := 
 		return
 	line.visible = true
 	var basis := Basis.looking_at(d / length, Vector3.UP if absf(d.normalized().y) < 0.99 else Vector3.RIGHT)
-	line.global_transform = Transform3D(basis.scaled(Vector3(width, width, length)), (a + b) * 0.5)
+	# Scale the box along its own axes (Basis.scaled would scale along the world axes).
+	line.global_transform = Transform3D(Basis(basis.x * width, basis.y * width, basis.z * length), (a + b) * 0.5)
 
 
 static func new_line(parent: Node, color: Color) -> MeshInstance3D:

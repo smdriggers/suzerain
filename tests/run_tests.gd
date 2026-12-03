@@ -541,6 +541,16 @@ func _test_view() -> void:
 	check(game._friendly_at(screen + Vector2(300, 300)) == null, "clicking empty ground picks no soldier")
 	game._box_select(root.get_visible_rect())
 	check(game.selected_units.size() == game.friendlies().size(), "box over the whole screen selects every visible soldier")
+	# A stretched line runs exactly from a to b and keeps its width.
+	var line := View3D.new_line(game, Color.WHITE)
+	var a := Vector3(1, 0.2, -2)
+	var b := Vector3(-3, 0.5, 1)
+	View3D.stretch_line(line, a, b, 0.04)
+	var t := line.global_transform
+	check((t * Vector3(0, 0, 0.5)).distance_to(a) < 0.001 and (t * Vector3(0, 0, -0.5)).distance_to(b) < 0.001
+		or (t * Vector3(0, 0, -0.5)).distance_to(a) < 0.001 and (t * Vector3(0, 0, 0.5)).distance_to(b) < 0.001,
+		"a stretched line ends at its two points")
+	check(absf((t.basis * Vector3(1, 0, 0)).length() - 0.04) < 0.001, "a stretched line keeps its width")
 	game.queue_free()
 	await process_frame
 
