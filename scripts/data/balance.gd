@@ -40,9 +40,6 @@ const TERRAIN_QUOTA := {
 	Terrain.Type.WOODS: {UnitType.LIGHT: 3, UnitType.HEAVY: 1, UnitType.KNIGHT: 0},
 	Terrain.Type.MOUNTAINS: {UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
 }
-## Placeholder: each castle level above 1 adds this quota to the castle's own tile
-## (halved with the quota cut, Dec 1: was 1 light + 1 heavy).
-const CASTLE_QUOTA_PER_LEVEL := {UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0}
 ## DECIDED: a Marshal adds one lance to the lord's quotas, halved with the quota cut
 ## (Dec 1: was 1 knight, 2 heavies, 4 lights; the knight stays). Placeholder: the
 ## lance is trained by the lord's castle tile.
@@ -112,8 +109,9 @@ const GRANT_COST := 5
 const RELEASE_COST := 0
 ## Character cards cost gold whether played as a lord or as a retainer.
 const CHARACTER_CARD_COST := 15
-## DECIDED: discard a card in the build phase to draw a replacement, for gold.
-const DISCARD_COST := 5
+## Decided (Dec 3): in the build phase you can buy an extra card from the draw pile for
+## this much gold (placeholder), up to your hand limit. Discarding is free.
+const DRAW_COST := 5
 ## OPEN: ownership cap growth. Placeholder: base cap, +N per extra player castle.
 const PLAYER_TILE_CAP := 9
 const CAP_PER_EXTRA_CASTLE := 3
@@ -131,11 +129,35 @@ const CASTLE_HP_PER_LEVEL := 100.0
 const TILE_UPGRADE_COST := 25
 const TILE_MAX_LEVEL := 3
 const TILE_LEVEL_BONUS := {
-	Terrain.Type.PLAINS: {"gold": 2, UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
-	Terrain.Type.HILLS: {"gold": 2, UnitType.LIGHT: 0, UnitType.HEAVY: 1, UnitType.KNIGHT: 0},
-	Terrain.Type.WOODS: {"gold": 1, UnitType.LIGHT: 1, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
-	Terrain.Type.MOUNTAINS: {"gold": 4, UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0},
+	Terrain.Type.PLAINS: {"gold": 2},
+	Terrain.Type.HILLS: {"gold": 2},
+	Terrain.Type.WOODS: {"gold": 1},
+	Terrain.Type.MOUNTAINS: {"gold": 4},
 }
+## Decided (Dec 3): the troop quota each upgrade adds, on top of its gold: the first
+## entry is level 2, the second level 3. They add up (a level 3 hills has +2 heavies).
+const TILE_LEVEL_TROOPS := {
+	Terrain.Type.PLAINS: [{UnitType.HEAVY: 1}, {UnitType.KNIGHT: 1}],
+	Terrain.Type.HILLS: [{UnitType.HEAVY: 1}, {UnitType.HEAVY: 1}],
+	Terrain.Type.WOODS: [{UnitType.LIGHT: 2}, {UnitType.KNIGHT: 1}],
+	Terrain.Type.MOUNTAINS: [{}, {}],
+}
+
+
+## The troop quota a terrain's upgrades add by `level` (all levels up to it, added up).
+static func level_troops(terrain: int, level: int) -> Dictionary:
+	var q := {UnitType.LIGHT: 0, UnitType.HEAVY: 0, UnitType.KNIGHT: 0}
+	var steps: Array = TILE_LEVEL_TROOPS.get(terrain, [])
+	for i in mini(level - 1, steps.size()):
+		for t in steps[i]:
+			q[t] += steps[i][t]
+	return q
+
+
+## What going from `level` to the next adds: troops by type (gold is per level).
+static func next_level_troops(terrain: int, level: int) -> Dictionary:
+	var steps: Array = TILE_LEVEL_TROOPS.get(terrain, [])
+	return steps[level - 1] if level - 1 < steps.size() else {}
 ## Fraction of max HP castles repair at the start of each build phase.
 const CASTLE_REPAIR_PER_PHASE := 0.25
 ## Placeholder: castles shoot the nearest spotted enemy in range (not in the design yet).
@@ -210,9 +232,13 @@ const FREE_TRAITS := ["pathfinder"]
 const PATHFINDER_REVEALS := 2
 
 # --- Cards -------------------------------------------------------------------
-## Decided: the hand is drawn up to its limit at the start of every build phase,
-## including the first (calamities drawn on the way don't take a slot).
+## Decided: the hand holds HAND_LIMIT cards (plus reliquaries). Calamities drawn on the
+## way don't take a slot.
 const HAND_LIMIT := 8
+## Decided (Dec 3): you start with this many cards and draw DRAW_PER_PHASE at the
+## start of each later build phase (never past the hand limit); more cost DRAW_COST.
+const OPENING_HAND := 5
+const DRAW_PER_PHASE := 2
 ## Decided (Dec 1): land is the most common card and characters are rare. Placeholder
 ## counts: land was 10/7/7/4 (28), then 18/12/12/6; doubled (Dec 3) so land is about two
 ## thirds of the deck.
@@ -245,7 +271,7 @@ const EVENTS := {
 		"text": "Play on an owned tile: it trains two turns of troops at once."},
 	"harvest": {"name": "Good Harvest", "count": 2, "target": "any",
 		"short": "+3 gold per plains you own.",
-		"text": "Play anywhere: +3 gold for every plains tile you own."},
+		"text": "Click to play: +3 gold for every plains tile you own."},
 	"fortify": {"name": "Fortify", "count": 1, "target": "castle",
 		"short": "Repair a castle fully, +50 HP.",
 		"text": "Play on a castle: fully repaired, +50 max HP."},
@@ -275,9 +301,15 @@ const EVENTS := {
 		"text": "Play on a lord's land, in the build phase or during a wave: 15 more seconds of command over their troops (this wave, or the next)."},
 	"crusade": {"name": "Crusade", "count": 1, "target": "any", "anytime": true,
 		"short": "No command limit on vassals for a wave.",
-		"text": "Play anywhere, in the build phase or during a wave: you command every vassal's troops without limit for this wave (or the next, from the build phase)."},
+		"text": "Click to play, in the build phase or during a wave: you command every vassal's troops without limit for this wave (or the next, from the build phase)."},
+	# Decided (Dec 3): pick one of five random discards back into your hand.
+	"hoard": {"name": "Ancient Hoard", "count": 2, "target": "any",
+		"short": "Take back one of 5 random discards.",
+		"text": "Click to play: five random cards from the discard pile are laid out, and you take one into your hand. Calamities never come back."},
 }
 const FAVOR_SECONDS := 15.0
+## Ancient Hoard: you pick one of this many random cards from the discard pile.
+const HOARD_CHOICES := 5
 const AID_MAX := 30
 const MUSTER_TURNS := 2.0
 const HARVEST_PER_PLAINS := 3

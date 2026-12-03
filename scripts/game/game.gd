@@ -30,6 +30,10 @@ var lords: Dictionary = {}
 var castles: Array[Castle] = []
 ## Fallen castles by hex, left standing as ruins.
 var ruins: Dictionary = {}
+## Cards you can still take free from the draw pile this build phase (lost at the wave).
+var free_draws := 0
+## Ancient Hoard: the discards on offer while you choose one (empty otherwise).
+var hoard_choices: Array[Card] = []
 var units: Array[Unit] = []
 var home_castle: Castle
 var next_lord_id := 1
@@ -81,7 +85,7 @@ func _ready() -> void:
 		_spawn_friendly(t, home_castle, HexMap.HOME if fits else NO_ORIGIN)
 	money = Balance.START_MONEY
 	deck.hand_limit = hand_limit()
-	deck.fill(false)
+	deck.draw(Balance.OPENING_HAND, false)
 	hud.setup(self)
 	_begin_build_phase(true)
 
@@ -138,19 +142,26 @@ func _begin_build_phase(first := false) -> void:
 			c.repair(Balance.CASTLE_REPAIR_PER_PHASE)
 		for imp in improvement_nodes.values():
 			imp.repair(Balance.CASTLE_REPAIR_PER_PHASE)
-	notify("Build phase — wave %d is coming" % (wave + 1))
-	if not first:
+	if first:
+		notify("Build phase — wave %d is coming" % (wave + 1))
+	else:
+		# The new cards wait on the draw pile until you click for them.
 		deck.hand_limit = hand_limit()
-		_resolve_calamities(deck.fill())
+		free_draws = Balance.DRAW_PER_PHASE
+		notify("Build phase — wave %d is coming. Click the draw pile for your %d new cards." % [wave + 1, free_draws])
 	state_changed.emit()
 
 
 func start_wave() -> void:
 	if phase != Phase.BUILD:
 		return
+	if not hoard_choices.is_empty():
+		notify("Choose a card from the hoard first")
+		return
 	wave += 1
 	phase = Phase.WAVE
 	selected_card = -1
+	free_draws = 0
 	_spawn_queue = Waves.build_spawn_queue(wave, hex_map)
 	_wave_clock = 0.0
 	for lord in lords.values():
@@ -461,9 +472,9 @@ func hand_limit() -> int:
 func tile_quota(hex: Vector2i) -> Dictionary:
 	var terrain := hex_map.terrain_at(hex)
 	var q: Dictionary = (Balance.TERRAIN_QUOTA[terrain] as Dictionary).duplicate()
-	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[terrain]
+	var from_levels := Balance.level_troops(terrain, hex_map.level_of(hex))
 	for t in q:
-		q[t] += bonus[t] * (hex_map.level_of(hex) - 1)
+		q[t] += from_levels[t]
 	if improvements.get(hex, "") == "reliquary":
 		# A reliquary soaks up the tile's troops as well as its gold.
 		for t in q:
@@ -473,8 +484,10 @@ func tile_quota(hex: Vector2i) -> Dictionary:
 		return q
 	var c := castle_at(hex)
 	if c != null and c.owner_id == owner_id:
+		# Decided (Dec 3): castle levels add the same troops as land levels on that terrain.
+		var from_castle := Balance.level_troops(terrain, c.level)
 		for t in q:
-			q[t] += Balance.CASTLE_QUOTA_PER_LEVEL[t] * (c.level - 1)
+			q[t] += from_castle[t]
 	var lord: Lord = lords.get(owner_id)
 	if lord != null and lord.castle != null and lord.castle.hex == hex:
 		var lances := lord.count_trait("marshal")
@@ -586,15 +599,27 @@ func player_tile_cap() -> int:
 
 ## Cards are played in the build phase; "anytime" events during a wave too.
 func card_playable_now(card: Card) -> bool:
+	if not hoard_choices.is_empty():
+		return false
 	return phase == Phase.BUILD or (phase == Phase.WAVE and card.playable_anytime())
 
 
 func select_card(index: int) -> void:
 	if index >= deck.hand.size() or not card_playable_now(deck.hand[index]):
 		return
+	# Events that aren't played on a tile take effect as soon as they're clicked.
+	if plays_on_click(deck.hand[index]):
+		selected_card = -1
+		play_card(index, HexMap.HOME)
+		return
 	selected_card = -1 if selected_card == index else index
 	sfx.play_ui("select")
 	state_changed.emit()
+
+
+## Events with no tile to aim at ("any") are played by clicking the card itself.
+func plays_on_click(card: Card) -> bool:
+	return card.kind == Card.Kind.EVENT and Balance.EVENTS[card.effect_id]["target"] == "any"
 
 
 func card_valid_at(index: int, hex: Vector2i) -> bool:
@@ -652,25 +677,49 @@ func play_card(index: int, hex: Vector2i) -> bool:
 
 
 func can_discard() -> bool:
-	return phase == Phase.BUILD and money >= Balance.DISCARD_COST
+	return phase == Phase.BUILD
 
 
-## Discards a card from your hand for gold and draws a replacement.
+## Discards a card from your hand, free.
 func discard_card(index: int) -> void:
 	if not can_discard() or index < 0 or index >= deck.hand.size():
 		return
-	money -= Balance.DISCARD_COST
-	deck.hand_limit = hand_limit()
-	var calamities := deck.discard_and_draw(index)
+	deck.play(index)
 	selected_card = -1
 	sfx.play_ui("select")
-	_resolve_calamities(calamities)
+	state_changed.emit()
+
+
+## In the build phase you take your free cards from the draw pile, then buy more, up to
+## your hand limit.
+func can_buy_draw() -> bool:
+	deck.hand_limit = hand_limit()
+	return phase == Phase.BUILD and (free_draws > 0 or money >= Balance.DRAW_COST) \
+		and deck.hand.size() < deck.hand_limit \
+		and not (deck.draw_pile.is_empty() and deck.discard_pile.is_empty())
+
+
+func buy_draw() -> void:
+	if not can_buy_draw():
+		if phase == Phase.BUILD and deck.hand.size() >= deck.hand_limit:
+			notify("Your hand is full")
+		elif phase == Phase.BUILD and money < Balance.DRAW_COST:
+			notify("Drawing a card costs %d gold" % Balance.DRAW_COST)
+		return
+	if free_draws > 0:
+		free_draws -= 1
+	else:
+		money -= Balance.DRAW_COST
+	_resolve_calamities(deck.draw(1))
+	sfx.play_ui("select")
 	state_changed.emit()
 
 
 # --- Events ------------------------------------------------------------------
 
 func _event_valid(id: String, hex: Vector2i) -> bool:
+	if id == "hoard" and _hoard_pool(null).is_empty():
+		return false
 	if Balance.EVENTS[id]["target"] == "open":
 		return hex_map.can_place(hex)
 	if not hex_map.is_placed(hex):
@@ -736,11 +785,38 @@ func _play_event(id: String, hex: Vector2i) -> void:
 		"crusade":
 			crusade_wave = wave if phase == Phase.WAVE else wave + 1
 			notify("Crusade! Every vassal answers your command %s" % ("this wave" if phase == Phase.WAVE else "next wave"))
+		"hoard":
+			# The hoard card itself was just discarded; it can't come back for itself.
+			var pool := _hoard_pool(deck.discard_pile.back())
+			pool.shuffle()
+			hoard_choices = pool.slice(0, Balance.HOARD_CHOICES)
+			notify("Ancient Hoard: choose a card to take back")
 		_:
 			if Balance.EVENTS[id]["target"] == "level":
 				_raise_tile(hex)
 				notify("%s: the land rises to level %d" % [Balance.EVENTS[id]["name"], hex_map.level_of(hex)])
 	sfx.play_ui("coin")
+
+
+## Discards that an Ancient Hoard can offer: anything but calamities (and `exclude`).
+func _hoard_pool(exclude: Card) -> Array[Card]:
+	var pool: Array[Card] = []
+	for c in deck.discard_pile:
+		if c != exclude and c.kind != Card.Kind.CALAMITY:
+			pool.append(c)
+	return pool
+
+
+## Takes the chosen hoard card from the discard pile into your hand.
+func take_hoard(card: Card) -> void:
+	if not hoard_choices.has(card):
+		return
+	hoard_choices.clear()
+	deck.discard_pile.erase(card)
+	deck.hand.append(card)
+	sfx.play_ui("coin")
+	notify("From the hoard: %s" % card.title())
+	state_changed.emit()
 
 
 ## What a character does on arrival, however they're played: some bring land cards
@@ -1133,11 +1209,12 @@ func _lords_invest() -> void:
 		notify("Your lords made %d upgrade%s to their land" % [upgrades, "" if upgrades == 1 else "s"])
 
 
-## How much a level on this tile is worth: troops (heavies and knights count more) and gold.
+## How much this tile's next level is worth: troops (heavies and knights count more) and gold.
 func _level_value(hex: Vector2i) -> float:
-	var bonus: Dictionary = Balance.TILE_LEVEL_BONUS[hex_map.terrain_at(hex)]
-	return bonus[Balance.UnitType.LIGHT] * 3.0 + bonus[Balance.UnitType.HEAVY] * 5.0 \
-		+ bonus[Balance.UnitType.KNIGHT] * 10.0 + bonus["gold"]
+	var t := hex_map.terrain_at(hex)
+	var step := Balance.next_level_troops(t, hex_map.level_of(hex))
+	return step.get(Balance.UnitType.LIGHT, 0) * 3.0 + step.get(Balance.UnitType.HEAVY, 0) * 5.0 \
+		+ step.get(Balance.UnitType.KNIGHT, 0) * 10.0 + Balance.TILE_LEVEL_BONUS[t]["gold"]
 
 
 func level_tile(hex: Vector2i) -> void:
@@ -1206,6 +1283,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			clear_selected_orders()
 		elif (key == KEY_DELETE or key == KEY_BACKSPACE) and selected_card >= 0:
 			discard_card(selected_card)
+		elif key == KEY_C:
+			buy_draw()
+		elif key == KEY_H:
+			hud.toggle_help()
 		elif key == KEY_M:
 			notify("Sound off" if sfx.toggle_mute() else "Sound on")
 		elif key == KEY_F1:

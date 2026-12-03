@@ -132,7 +132,7 @@ func _test_game() -> void:
 	await process_frame
 
 	check(game.phase == Game.Phase.BUILD, "starts in build phase")
-	check(game.deck.hand.size() == Balance.HAND_LIMIT, "opening hand is full")
+	check(game.deck.hand.size() == Balance.OPENING_HAND, "you open with %d cards" % Balance.OPENING_HAND)
 	check(game.friendlies().size() == Balance.STARTING_TROOPS.size(), "starting troops")
 	check(game.home_castle != null and game.home_castle.alive, "home castle exists")
 	var home_raised := game.tile_troops(HexMap.HOME)
@@ -382,13 +382,62 @@ func _test_game() -> void:
 		c.die()
 	check(game.player_retainers.is_empty() and game.home_castle.max_hp == home_hp_before, "your champions' traits go when they fall")
 
-	# --- Discard for a new card
+	# --- Events with no tile play when clicked
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "harvest")])
+	var click_money := game.money
+	var click_plains := 0
+	for h in game.hex_map.tiles_owned_by(HexMap.PLAYER):
+		if game.hex_map.terrain_at(h) == Terrain.Type.PLAINS:
+			click_plains += 1
+	game.select_card(0)
+	check(game.deck.hand.is_empty() and game.selected_card == -1 and game.money == click_money + click_plains * Balance.HARVEST_PER_PLAINS, "clicking Good Harvest plays it at once")
+
+	# --- Ancient Hoard: take one of five random discards back
+	game.deck.discard_pile.clear()
+	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "hoard")])
+	check(not game.card_valid_at(0, HexMap.HOME), "an Ancient Hoard needs something in the discard pile")
+	for i in 6:
+		game.deck.discard_pile.append(Card.land(Terrain.Type.HILLS))
+	game.deck.discard_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
+	game.play_card(0, HexMap.HOME)
+	var no_calamity := true
+	for c in game.hoard_choices:
+		no_calamity = no_calamity and c.kind != Card.Kind.CALAMITY and c.effect_id != "hoard"
+	check(game.hoard_choices.size() == Balance.HOARD_CHOICES and no_calamity, "it offers five discards, never a calamity or itself")
+	var hoard_wave := game.wave
+	game.start_wave()
+	check(game.phase == Game.Phase.BUILD and game.wave == hoard_wave, "the wave waits while you choose")
+	var picked: Card = game.hoard_choices[2]
+	game.take_hoard(picked)
+	check(game.deck.hand.has(picked) and not game.deck.discard_pile.has(picked) and game.hoard_choices.is_empty(), "the chosen card goes from the discard pile to your hand")
+
+	# --- Free discards; extra cards cost gold
 	_set_hand(game, [Card.land(Terrain.Type.WOODS)])
-	game.deck.draw_pile.append(Card.land(Terrain.Type.HILLS))
 	gold = game.money
 	game.discard_card(0)
-	check(game.money == gold - Balance.DISCARD_COST and game.deck.hand.size() == 1
-		and game.deck.hand[0].terrain == Terrain.Type.HILLS, "discarding costs gold and draws a replacement")
+	check(game.money == gold and game.deck.hand.is_empty(), "discarding is free and draws nothing")
+	game.deck.draw_pile.append(Card.land(Terrain.Type.HILLS))
+	game.money = 100
+	game.buy_draw()
+	check(game.money == 100 - Balance.DRAW_COST and game.deck.hand.size() == 1
+		and game.deck.hand[0].terrain == Terrain.Type.HILLS, "a card from the draw pile costs gold")
+	var full: Array[Card] = []
+	for i in game.hand_limit():
+		full.append(Card.land(Terrain.Type.PLAINS))
+	_set_hand(game, full)
+	game.buy_draw()
+	check(game.money == 100 - Balance.DRAW_COST and game.deck.hand.size() == game.hand_limit(), "no buying past the hand limit")
+	_set_hand(game, [Card.land(Terrain.Type.PLAINS)])
+	for i in 4:
+		game.deck.draw_pile.append(Card.land(Terrain.Type.HILLS))
+	game._begin_build_phase(false)
+	check(game.deck.hand.size() == 1 and game.free_draws == Balance.DRAW_PER_PHASE, "each build phase's new cards wait on the draw pile")
+	var draw_money := game.money
+	for i in Balance.DRAW_PER_PHASE:
+		game.buy_draw()
+	check(game.deck.hand.size() == 1 + Balance.DRAW_PER_PHASE and game.money == draw_money, "clicking the pile takes them, free")
+	game.buy_draw()
+	check(game.deck.hand.size() == 2 + Balance.DRAW_PER_PHASE and game.money == draw_money - Balance.DRAW_COST, "then cards cost gold")
 
 	# --- Events
 	lord.gold = 50
@@ -513,11 +562,28 @@ func _test_game() -> void:
 	var plains_bonus: Dictionary = Balance.TILE_LEVEL_BONUS[Terrain.Type.PLAINS]
 	check(game.money == 100 - Balance.TILE_UPGRADE_COST and game.hex_map.level_of(lvl_hex) == 2, "upgrade land for gold")
 	check(game.tile_gold(lvl_hex) == lvl_gold + plains_bonus["gold"], "a level adds gold")
-	check(game.tile_quota(lvl_hex)[L] == lvl_q[L] + plains_bonus[L], "a level adds troop quota")
+	check(game.tile_quota(lvl_hex)[Balance.UnitType.HEAVY] == lvl_q[Balance.UnitType.HEAVY] + 1 and game.tile_quota(lvl_hex)[L] == lvl_q[L], "plains level 2 adds a heavy")
 	game.money = 0
 	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "drain_fields")])
 	check(not game.card_valid_at(0, hills), "a plains upgrade card needs plains")
 	check(game.play_card(0, lvl_hex) and game.hex_map.level_of(lvl_hex) == 3 and game.money == 0, "an upgrade card raises land for free")
+	check(game.tile_quota(lvl_hex)[Balance.UnitType.KNIGHT] == lvl_q[Balance.UnitType.KNIGHT] + 1 and game.tile_quota(lvl_hex)[Balance.UnitType.HEAVY] == lvl_q[Balance.UnitType.HEAVY] + 1, "plains level 3 adds a knight as well")
+	var hills3 := Balance.level_troops(Terrain.Type.HILLS, 3)
+	var woods3 := Balance.level_troops(Terrain.Type.WOODS, 3)
+	check(hills3[Balance.UnitType.HEAVY] == 2 and woods3[L] == 2 and woods3[Balance.UnitType.KNIGHT] == 1 and Balance.level_troops(Terrain.Type.WOODS, 2)[Balance.UnitType.KNIGHT] == 0, "level troop gains add up: hills +2 heavies, woods +2 lights then a knight")
+	var cq_castle: Castle = game.home_castle
+	var cq_terrain := game.hex_map.terrain_at(cq_castle.hex)
+	var cq_old_level := cq_castle.level
+	cq_castle.level = 1
+	var cq_base := game.tile_quota(cq_castle.hex)
+	cq_castle.level = 3
+	var cq_up := game.tile_quota(cq_castle.hex)
+	var cq_gain := Balance.level_troops(cq_terrain, 3)
+	var cq_ok := true
+	for t in Balance.TROOP_TYPES:
+		cq_ok = cq_ok and cq_up[t] == cq_base[t] + cq_gain[t]
+	cq_castle.level = cq_old_level
+	check(cq_ok and cq_gain.values().max() > 0, "castle levels add their terrain's land-level troops")
 	check(not game.can_level_tile(lvl_hex, true), "land stops at max level")
 	var lvl_castle := game.home_castle.level
 	_set_hand(game, [Card.of_kind(Card.Kind.EVENT, "master_mason")])
@@ -628,6 +694,7 @@ func _test_anytime_cards() -> void:
 	check(game.selected_card == -1, "land can't be played mid-wave")
 	game.select_card(1)
 	check(game.selected_card == 1, "favor can be picked mid-wave")
+	check(game.plays_on_click(game.deck.hand[2]) and not game.plays_on_click(game.deck.hand[1]), "crusade plays on a click; favor needs a lord")
 	var left := lord.command_time_left
 	check(game.play_card(1, lord_hex) and is_equal_approx(lord.command_time_left, left + Balance.FAVOR_SECONDS), "favor mid-wave adds command time now")
 	game.play_card(1, HexMap.HOME)

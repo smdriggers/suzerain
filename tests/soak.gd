@@ -55,6 +55,13 @@ func _run() -> void:
 ## way out as buffers, builds extra castles, upgrades home. Troops come from the land.
 func _play_smart(game: Game) -> void:
 	var map := game.hex_map
+	# Take the free cards, then buy a few more while gold is plentiful.
+	while game.free_draws > 0 and game.can_buy_draw():
+		game.buy_draw()
+	var buys := 0
+	while buys < 3 and game.money > 40 and game.can_buy_draw():
+		game.buy_draw()
+		buys += 1
 	var guard := 0
 	while guard < 50:
 		guard += 1
@@ -89,9 +96,11 @@ func _play_smart(game: Game) -> void:
 		if best_i < 0:
 			break
 		game.play_card(best_i, best_h)
-	# Swap out cards with nowhere useful to go while gold is plentiful.
+		if not game.hoard_choices.is_empty():
+			game.take_hoard(game.hoard_choices[0])
+	# Throw away cards with nowhere useful to go (discards are free).
 	var i := 0
-	while i < game.deck.hand.size() and game.money > 40:
+	while i < game.deck.hand.size():
 		var playable := false
 		for h in game.hex_map.tiles:
 			if game.card_valid_at(i, h):
