@@ -2,6 +2,8 @@ class_name Hud
 extends CanvasLayer
 ## Placeholder UI, built in code: status bar, hand, inspector, end screen, debug panel.
 
+## Space between cards in the hand.
+const HAND_GAP := 4
 const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it.
 Land: any open hex touching known land.
 Character (costs gold): an unowned tile seats a new lord; a lord's tile adds a
@@ -127,6 +129,12 @@ func _refresh_hand() -> void:
 	for v in _hand_box.get_children():
 		slots[(v as CardView).card] = Rect2(v.global_position, v.size)
 	_clear(_hand_box)
+	# A hand over its limit (gift cards) overlaps so it keeps a full hand's width.
+	var room := game.hand_limit()
+	var gap := HAND_GAP
+	if deck.hand.size() > room:
+		gap = int(floor((room * CardView.SIZE.x + (room - 1) * HAND_GAP - deck.hand.size() * CardView.SIZE.x) / (deck.hand.size() - 1)))
+	_hand_box.add_theme_constant_override("separation", gap)
 	var fresh: Array[CardView] = []
 	for i in deck.hand.size():
 		var card := deck.hand[i]
@@ -290,7 +298,7 @@ func _inspect_hex(hex: Vector2i) -> void:
 		var lord: Lord = g.lords[tile_owner]
 		var troops := g.troop_totals(lord.id)
 		lines.append("")
-		lines.append("Lord %s (%s)" % [lord.lord_name, lord.trait_id.capitalize()])
+		lines.append("%s (%s)" % [lord.title(), lord.trait_id.capitalize()])
 		lines.append("Gold %d · Troops %d (quota %d) · Land %d" % [
 			lord.gold, troops.x, troops.y, g.hex_map.tiles_owned_by(lord.id).size()])
 		var names: Array[String] = []

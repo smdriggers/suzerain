@@ -288,6 +288,81 @@ func _test_game() -> void:
 	game.play_card(0, lord_hex)
 	check(game.income(HexMap.PLAYER) == base_income + Balance.STEWARD_PAYS_YOU, "a steward pays you directly")
 
+	# --- Bishops: 125% gold from each of their lord's tiles, rounded up per tile
+	var bishop_tiles := game.hex_map.tiles_owned_by(lord.id)
+	var plain_gold := {}
+	for h in bishop_tiles:
+		plain_gold[h] = game.tile_gold(h)
+	var lord_income := game.income(lord.id)
+	var player_income := game.income(HexMap.PLAYER)
+	_set_hand(game, [Card.character("Bishop Test", "bishop")])
+	game.play_card(0, lord_hex)
+	var expect := 0
+	for h in bishop_tiles:
+		expect += ceili(plain_gold[h] * 1.25) if plain_gold[h] > 0 else plain_gold[h]
+	check(game.income(lord.id) == expect and expect > lord_income, "a bishop raises his lord's tile gold to 125%, rounded up")
+	check(game.income(HexMap.PLAYER) == player_income, "but not yours")
+	var titled := Lord.new()
+	titled.lord_name = "Bishop Hugh"
+	var lady := Lord.new()
+	lady.lord_name = "Elowen"
+	check(lady.title() == "Lady Elowen" and titled.title() == "Bishop Hugh" and lord.title() == "Lord " + lord.lord_name, "ladies are styled Lady; titled names aren't styled Lord")
+
+	# --- Characters who bring land, strengthen a troop type, or scout
+	var fresh_deck := Deck.new()
+	var land_count := 0
+	for card in fresh_deck.draw_pile:
+		if card.kind == Card.Kind.LAND:
+			land_count += 1
+	check(land_count == 96, "the deck holds 96 land cards")
+	game.money = 500
+	_set_hand(game, [Card.character("Roland", "banneret")])
+	game.play_card(0, lord_hex)
+	check(game.deck.hand.size() == 2 and game.deck.hand[0].kind == Card.Kind.LAND and game.deck.hand[0].terrain == Terrain.Type.PLAINS and game.deck.hand[0].one_off, "Roland brings two plains cards")
+	var gift_hex := Vector2i(999, 999)
+	for h in HexCoord.in_radius(HexMap.HOME, game.hex_map.map_radius):
+		if game.hex_map.can_place(h):
+			gift_hex = h
+			break
+	var ch_gift: Card = game.deck.hand[0]
+	game.play_card(0, gift_hex)
+	check(game.hex_map.is_placed(gift_hex) and not game.deck.discard_pile.has(ch_gift), "a gift card is played like land, then leaves the deck")
+	var ch_lord_knight := game._spawn_friendly(Balance.UnitType.KNIGHT, lord.castle, Game.NO_ORIGIN)
+	var ch_lord_light := game._spawn_friendly(Balance.UnitType.LIGHT, lord.castle, Game.NO_ORIGIN)
+	check(is_equal_approx(ch_lord_knight.attack_mult() - ch_lord_light.attack_mult(), Balance.TRAIT_TROOP_ATTACK), "a banneret strengthens his lord's knights only")
+	ch_lord_knight.die()
+	ch_lord_light.die()
+	var mount_hex := Vector2i(999, 999)
+	for h in game.hex_map.tiles_owned_by(HexMap.PLAYER):
+		if not game.improvements.has(h) and h != HexMap.HOME:
+			mount_hex = h
+			break
+	var ch_was_terrain: int = game.hex_map.tiles[mount_hex]
+	game.hex_map.tiles[mount_hex] = Terrain.Type.MOUNTAINS
+	var ch_mount_hex_gold := game.tile_gold(mount_hex)
+	_set_hand(game, [Card.character("Frederick", "prospector")])
+	game.play_card(0, HexMap.HOME)
+	check(game.deck.hand.size() == 3 and game.tile_gold(mount_hex) == ch_mount_hex_gold + Balance.PROSPECTOR_GOLD, "Frederick brings three mountains, and your mountains pay more")
+	game.hex_map.tiles[mount_hex] = ch_was_terrain
+	for u in game.units_of(HexMap.PLAYER):
+		if u.type == Balance.UnitType.CHAMPION:
+			u.die()
+	check(Card.character("Tristan", "pathfinder").play_cost() == 0, "Tristan costs nothing")
+	check(is_zero_approx(Game._bearing(Vector2.ZERO, Vector2(0, -1))) and is_equal_approx(Game._bearing(Vector2.ZERO, Vector2(1, 0)), PI / 2), "bearings run clockwise from north")
+	var near_unknown := game.nearest_unknown(lord_hex, 2)
+	var ch_nearest_ok := near_unknown.size() == 2
+	for h in HexCoord.in_radius(HexMap.HOME, game.hex_map.map_radius):
+		if not game.hex_map.is_placed(h) and not near_unknown.has(h):
+			var ch_d := HexCoord.distance(lord_hex, h)
+			var ch_d1 := HexCoord.distance(lord_hex, near_unknown[1])
+			ch_nearest_ok = ch_nearest_ok and (ch_d > ch_d1 or (ch_d == ch_d1 and HexCoord.distance(HexMap.HOME, h) <= HexCoord.distance(HexMap.HOME, near_unknown[1])))
+	check(ch_nearest_ok, "the nearest unknown tiles come first, ties to the farthest from home")
+	var ch_placed_before := game.hex_map.tiles.size()
+	var ch_money_before := game.money
+	_set_hand(game, [Card.character("Tristan", "pathfinder")])
+	game.play_card(0, lord_hex)
+	check(game.hex_map.tiles.size() == ch_placed_before + 2 and game.hex_map.is_placed(near_unknown[0]) and game.hex_map.is_placed(near_unknown[1]) and game.money == ch_money_before, "Tristan reveals the two nearest unknown tiles, free")
+
 	# --- Your own champions
 	var attack_before := game.player_attack_mult()
 	var home_hp_before := game.home_castle.max_hp
@@ -403,7 +478,7 @@ func _test_game() -> void:
 	_set_hand(game, [Card.of_kind(Card.Kind.IMPROVEMENT, "agriculture")])
 	check(game.play_card(0, lord_plain), "improve a lord's land")
 	check(lord.gold == 100 - Balance.IMPROVEMENTS["agriculture"]["cost"] and game.money == gold, "the lord pays for their own land")
-	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "intensive agriculture adds a knight slot")
+	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "manor houses add a knight slot")
 	# --- Lords upgrade their own castle and land
 	var lord_lvl := lord.castle.level
 	var lord_tiles_before := 0

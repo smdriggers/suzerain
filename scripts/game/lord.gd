@@ -25,6 +25,13 @@ func count_trait(t: String) -> int:
 	return n
 
 
+## "Lord Aldric", "Lady Brenna", or a titled name as it is ("Bishop Hugh").
+func title() -> String:
+	if " " in lord_name:
+		return lord_name
+	return ("Lady " if lord_name in Balance.LADIES else "Lord ") + lord_name
+
+
 func attack_mult() -> float:
 	return 1.0 + Balance.TRAIT_ATTACK_BONUS * count_trait("captain")
 

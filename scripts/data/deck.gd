@@ -61,11 +61,12 @@ func fill(allow_calamities := true) -> Array[Card]:
 	return draw(hand_limit - hand.size(), allow_calamities)
 
 
-## Removes the card from the hand and discards it.
+## Removes the card from the hand and discards it (one-offs leave the deck).
 func play(index: int) -> Card:
 	var card := hand[index]
 	hand.remove_at(index)
-	discard_pile.append(card)
+	if not card.one_off:
+		discard_pile.append(card)
 	return card
 
 

@@ -11,6 +11,8 @@ var character_name := ""
 var trait_id := ""
 ## Key into Balance.EVENTS, CALAMITIES or IMPROVEMENTS.
 var effect_id := ""
+## A one-off (a character's gift): played or discarded, it leaves the deck.
+var one_off := false
 
 
 static func land(t: int) -> Card:
@@ -79,7 +81,7 @@ func playable_anytime() -> bool:
 func play_cost() -> int:
 	match kind:
 		Kind.CHARACTER:
-			return Balance.CHARACTER_CARD_COST
+			return 0 if trait_id in Balance.FREE_TRAITS else Balance.CHARACTER_CARD_COST
 		Kind.EVENT:
 			return Balance.EVENT_CARD_COST
 	return 0

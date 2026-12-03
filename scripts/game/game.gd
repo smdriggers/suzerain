@@ -370,7 +370,7 @@ func _on_castle_fallen(c: Castle) -> void:
 		for u in units_of(lord.id):
 			u.die()
 		lords.erase(lord.id)
-		notify("Lord %s has fallen. Their land lies fallow." % lord.lord_name)
+		notify("%s has fallen. Their land lies fallow." % lord.title())
 	else:
 		for u in units_at(c):
 			u.reassign(home_castle, _idle_slot(home_castle))
@@ -392,7 +392,7 @@ func owner_name(owner_id: int) -> String:
 	if owner_id == HexMap.PLAYER:
 		return "You"
 	if lords.has(owner_id):
-		return "Lord " + (lords[owner_id] as Lord).lord_name
+		return (lords[owner_id] as Lord).title()
 	return "Unowned"
 
 
@@ -422,7 +422,28 @@ func tile_gold(hex: Vector2i) -> int:
 			gold -= Balance.CHURCH_TITHE
 		"reliquary":
 			gold = 0
+	var owner := hex_map.owner_of(hex)
+	if t == Terrain.Type.MOUNTAINS and gold > 0:
+		gold += Balance.PROSPECTOR_GOLD * trait_count(owner, "prospector")
+	if gold > 0:
+		gold = ceili(gold * gold_mult(owner))
 	return gold
+
+
+## Multiplier on an owner's tile gold from their bishops (a lord's own trait and
+## retainers, or your champions).
+func gold_mult(owner_id: int) -> float:
+	return 1.0 + Balance.BISHOP_GOLD_BONUS * trait_count(owner_id, "bishop")
+
+
+## How many of an owner's characters carry trait `t`: a lord's own and their
+## retainers', or your champions'.
+func trait_count(owner_id: int, t: String) -> int:
+	if owner_id == HexMap.PLAYER:
+		return player_trait(t)
+	if lords.has(owner_id):
+		return (lords[owner_id] as Lord).count_trait(t)
+	return 0
 
 
 ## Your hand size: the base limit plus one per reliquary on land you own.
@@ -620,6 +641,7 @@ func play_card(index: int, hex: Vector2i) -> bool:
 				_add_retainer(lord_at(hex), card)
 			else:
 				_add_player_champion(card, _own_castle_at(hex))
+			_character_arrives(card, hex)
 		Card.Kind.EVENT:
 			_play_event(card.effect_id, hex)
 		Card.Kind.IMPROVEMENT:
@@ -719,6 +741,51 @@ func _play_event(id: String, hex: Vector2i) -> void:
 				_raise_tile(hex)
 				notify("%s: the land rises to level %d" % [Balance.EVENTS[id]["name"], hex_map.level_of(hex)])
 	sfx.play_ui("coin")
+
+
+## What a character does on arrival, however they're played: some bring land cards
+## to your hand, and a pathfinder reveals the nearest unknown land.
+func _character_arrives(card: Card, hex: Vector2i) -> void:
+	var gifts: Array = Balance.TRAIT_GIFTS.get(card.trait_id, [])
+	if not gifts.is_empty():
+		for t in gifts:
+			var land := Card.land(t)
+			land.one_off = true
+			deck.hand.append(land)
+		notify("%s brings %d %s cards" % [card.character_name, gifts.size(), Terrain.NAMES[gifts[0]].to_lower()])
+	if card.trait_id == "pathfinder":
+		var found: Array[String] = []
+		for h in nearest_unknown(hex, Balance.PATHFINDER_REVEALS):
+			found.append(Terrain.NAMES[_scout(h)].to_lower())
+		if not found.is_empty():
+			notify("%s finds %s" % [card.character_name, " and ".join(found)])
+
+
+## The `count` unknown hexes nearest `from`: ties go to the one farther from your home
+## castle, then clockwise from north (straight up the screen) around `from`.
+func nearest_unknown(from: Vector2i, count: int) -> Array[Vector2i]:
+	var found: Array[Vector2i] = []
+	for h in HexCoord.in_radius(HexMap.HOME, hex_map.map_radius):
+		if not hex_map.is_placed(h):
+			found.append(h)
+	var origin := hex_map.hex_center(from)
+	found.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := HexCoord.distance(from, a)
+		var db := HexCoord.distance(from, b)
+		if da != db:
+			return da < db
+		var ha := HexCoord.distance(HexMap.HOME, a)
+		var hb := HexCoord.distance(HexMap.HOME, b)
+		if ha != hb:
+			return ha > hb
+		return _bearing(origin, hex_map.hex_center(a)) < _bearing(origin, hex_map.hex_center(b)))
+	return found.slice(0, count)
+
+
+## Clockwise angle from north (up the screen, -y) of `to` seen from `from`, in [0, TAU).
+static func _bearing(from: Vector2, to: Vector2) -> float:
+	var d := to - from
+	return fposmod(atan2(d.x, -d.y), TAU)
 
 
 ## Reveals an open hex as random terrain, as likely as the land cards in the deck.
@@ -899,7 +966,7 @@ func player_attack_mult() -> float:
 
 ## A character played on one of your castles serves you: their trait is yours (marshal
 ## lances on the home tile, castellan HP on the home castle, captains for your troops,
-## heralds for your command of every vassal, stewards add gold), and they ride from that
+## heralds for your command of every vassal, stewards add gold, bishops raise your tiles' gold), and they ride from that
 ## castle as your champion.
 func _add_player_champion(card: Card, castle: Castle) -> void:
 	player_retainers.append(card)
