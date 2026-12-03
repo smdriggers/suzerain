@@ -35,6 +35,8 @@ var owner_colors: Dictionary = {}
 ## Vector2i -> tile level (absent = 1). Raised with gold or upgrade cards; kept when
 ## the tile changes hands.
 var levels: Dictionary = {}
+## Vector2i -> true for hexes with a castle on them; their tile is drawn as bare ground.
+var castle_hexes: Dictionary = {}
 
 var hover_hex := Vector2i.ZERO
 var hover_state: int = Hover.NONE
@@ -189,7 +191,7 @@ func level_of(hex: Vector2i) -> int:
 func _process(_delta: float) -> void:
 	if _view == null:
 		_build_view()
-	var sig := [tiles, owners, levels, owner_colors].hash()
+	var sig := [tiles, owners, levels, owner_colors, castle_hexes].hash()
 	if sig != _view_sig:
 		_view_sig = sig
 		for hex in HexCoord.in_radius(HOME, map_radius):
@@ -225,7 +227,7 @@ func _hex_key(hex: Vector2i) -> Array:
 	if is_placed(hex):
 		var tile_owner := owner_of(hex)
 		var col: Color = owner_colors.get(tile_owner, Color.TRANSPARENT) if tile_owner != NO_OWNER else Color.TRANSPARENT
-		return [tiles[hex], col, level_of(hex)]
+		return [tiles[hex], col, level_of(hex), castle_hexes.has(hex)]
 	if can_place(hex):
 		return ["playable"]
 	return ["edge" if HexCoord.distance(HOME, hex) == map_radius else "fog"]
@@ -245,11 +247,18 @@ func _rebuild_hex(hex: Vector2i) -> void:
 		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(color), Vector3(0, -FOG_DROP, 0))
 		return
 	var terrain: int = tiles[hex]
-	var model := Terrain3D.tile_model(terrain, hash(hex))
+	var has_castle := castle_hexes.has(hex)
+	# A castle brings its own ground: under it, hills flatten to plains and trees and
+	# other props are cleared.
+	var model_terrain := Terrain.Type.PLAINS if has_castle and terrain == Terrain.Type.HILLS else terrain
+	var model := Terrain3D.tile_model(model_terrain, hash(hex))
 	if model != null:
 		# A hand-made tile from art/, picked and turned per hex so repeats look different.
 		model.rotation.y = float(absi(hash(hex) >> 4) % 6) * PI / 3.0
 		root.add_child(model)
+		if has_castle:
+			for props in model.find_children("*_Props", "", true, false):
+				props.queue_free()
 	else:
 		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(Terrain.COLORS[terrain]))
 		var art := Node3D.new()
@@ -260,6 +269,8 @@ func _rebuild_hex(hex: Vector2i) -> void:
 	if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
 		var ring := View3D.part(root, View3D.hex_ring(tile_r - 0.02, tile_r - 0.12), View3D.mat(owner_colors[tile_owner], true), Vector3(0, RING_HEIGHT, 0))
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if has_castle:
+		return
 	# A cottage per level above 1, on opposite sides of the middle (where an improvement sits).
 	var turn := float(absi(hash(hex)) % 360) * PI / 180.0
 	for i in level_of(hex) - 1:

@@ -20,6 +20,11 @@ func _run() -> void:
 	game._build_improvement("church", Vector2i(1, 0))
 	game.hex_map.levels[Vector2i(1, 0)] = 3
 	game.hex_map.levels[Vector2i(0, 1)] = 2
+	# One castle per tier: home at 3, the lord's at 2, any others at 1.
+	game.home_castle.level = 3
+	for c in game.castles:
+		if c.owner_id == lord.id:
+			c.level = 2
 	game.deck.hand[0] = Card.of_kind(Card.Kind.EVENT, "aid")
 	game.deck.hand[1] = Card.of_kind(Card.Kind.IMPROVEMENT, "reliquary")
 	game.debug_overlay = true

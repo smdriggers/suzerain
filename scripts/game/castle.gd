@@ -5,6 +5,14 @@ extends Node2D
 signal fallen(castle: Castle)
 
 const RADIUS := 16.0
+## Hand-made model per level (art/castles.blend): 1 motte and bailey, 2 stone keep on a
+## motte, 3 the keep inside a curtain wall.
+const MODEL_PATH := "res://assets/models/castles/castle_%d.glb"
+const MAX_MODEL_LEVEL := 3
+
+static var _scenes: Dictionary = {}
+static var _live_mat: StandardMaterial3D
+static var _ruin_mat: StandardMaterial3D
 
 var hex := Vector2i.ZERO
 var owner_id := 0
@@ -25,6 +33,8 @@ var _model: Node3D
 var _view_key: Array = []
 var _hp_bar: HpBar3D
 var _shot_line: MeshInstance3D
+## Foot of the banner pole on top of the keep, from the model's Banner node.
+var _banner_base := Vector3.ZERO
 
 
 func attack_power() -> float:
@@ -96,49 +106,48 @@ func _process(_delta: float) -> void:
 		_shot_line.visible = false
 
 
+## Height of the banner pole's foot: the top of the keep (where arrows are shot from).
 func _tower_height() -> float:
-	return (0.5 if is_home else 0.38) + 0.12 * level
+	return _banner_base.y if _banner_base != Vector3.ZERO else 0.4
+
+
+static func _model_scene(lvl: int) -> PackedScene:
+	var path := MODEL_PATH % clampi(lvl, 1, MAX_MODEL_LEVEL)
+	if not _scenes.has(path):
+		_scenes[path] = load(path)
+	return _scenes[path]
+
+
+## Vertex-coloured material (the imported one ignores vertex colours); ruins are darkened.
+static func _material(alive_look: bool) -> StandardMaterial3D:
+	if _live_mat == null:
+		_live_mat = StandardMaterial3D.new()
+		_live_mat.vertex_color_use_as_albedo = true
+		_live_mat.roughness = 0.85
+		_ruin_mat = _live_mat.duplicate()
+		_ruin_mat.albedo_color = Color(0.45, 0.43, 0.42)
+	return _live_mat if alive_look else _ruin_mat
 
 
 func _rebuild() -> void:
 	if _model != null:
 		_model.queue_free()
-	_model = Node3D.new()
+	_model = _model_scene(level).instantiate() as Node3D
 	_view.add_child(_model)
-	var s := 0.45 if is_home else 0.33
-	var stone := Color("b9b4a8") if alive else Color("5a5650")
-	var wall_h := s * 0.8
-	var tower_h := _tower_height()
-	var stone_mat := View3D.mat(stone)
-	var dark_mat := View3D.mat(stone.darkened(0.15))
-	# Keep in the middle.
-	View3D.part(_model, View3D.box(Vector3(s * 0.9, wall_h * 1.5, s * 0.9)), dark_mat, Vector3(0, wall_h * 0.75, 0))
-	# Curtain walls between four corner towers.
-	for side in 4:
-		var a := side * PI * 0.5
-		var out := Vector3(cos(a), 0, sin(a)) * s
-		var w := View3D.part(_model, View3D.box(Vector3(0.08, wall_h, s * 2.0)), stone_mat, out + Vector3(0, wall_h * 0.5, 0))
-		w.rotation.y = -a
-		# Battlements.
-		for m in 3:
-			var along := Vector3(-sin(a), 0, cos(a)) * (m - 1) * s * 0.6
-			View3D.part(_model, View3D.box(Vector3(0.1, 0.07, 0.1)), stone_mat, out + along + Vector3(0, wall_h + 0.035, 0))
-	for corner in 4:
-		var a := PI * 0.25 + corner * PI * 0.5
-		var p := Vector3(cos(a), 0, sin(a)) * s * 1.414
-		View3D.part(_model, View3D.cylinder(0.09, 0.1, tower_h, 8), dark_mat, p + Vector3(0, tower_h * 0.5, 0))
-		View3D.part(_model, View3D.cylinder(0.0, 0.13, 0.16, 8), View3D.mat(Color("6d4a3a")), p + Vector3(0, tower_h + 0.08, 0))
-	# Gate facing the camera.
-	View3D.part(_model, View3D.box(Vector3(s * 0.4, wall_h * 0.7, 0.1)), View3D.mat(Color(0.15, 0.1, 0.08)), Vector3(0, wall_h * 0.35, s + 0.02))
+	var m := _material(alive)
+	for mi in _model.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = m
+	_banner_base = Vector3(0, 0.4, 0)
+	for n in _model.find_children("Banner*", "", true, false):
+		_banner_base = (n as Node3D).position
+	_hp_bar.position = Vector3(0, _banner_base.y + 0.72, 0)
 	if not alive:
 		return
 	# Banner in the owner's colour on top of the keep.
-	var pole_base := Vector3(0, wall_h * 1.5, 0)
-	View3D.part(_model, View3D.cylinder(0.012, 0.012, 0.5, 4), View3D.mat(Color("5b3a22")), pole_base + Vector3(0, 0.25, 0))
-	View3D.part(_model, View3D.box(Vector3(0.28, 0.16, 0.02)), View3D.mat(color), pole_base + Vector3(0.14, 0.41, 0))
+	var pole := Node3D.new()
+	pole.position = _banner_base
+	_model.add_child(pole)
+	View3D.part(pole, View3D.cylinder(0.012, 0.012, 0.5, 4), View3D.mat(Color("5b3a22")), Vector3(0, 0.25, 0))
+	View3D.part(pole, View3D.box(Vector3(0.28, 0.16, 0.02)), View3D.mat(color), Vector3(0.14, 0.41, 0))
 	if is_home:
-		View3D.part(_model, View3D.sphere(0.05, 8), View3D.mat(Color("f2d36b")), pole_base + Vector3(0, 0.52, 0))
-	# A gold stud on the front wall per level.
-	for i in level:
-		View3D.part(_model, View3D.sphere(0.035, 6), View3D.mat(Color("f2d36b")), Vector3(-s + 0.12 + i * 0.12, wall_h * 0.85, s + 0.05))
-	_hp_bar.position = Vector3(0, tower_h + 0.35, 0)
+		View3D.part(pole, View3D.sphere(0.05, 8), View3D.mat(Color("f2d36b")), Vector3(0, 0.52, 0))
