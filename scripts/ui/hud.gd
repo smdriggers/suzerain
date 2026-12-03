@@ -290,7 +290,7 @@ func _inspect_hex(hex: Vector2i) -> void:
 		var lord: Lord = g.lords[tile_owner]
 		var troops := g.troop_totals(lord.id)
 		lines.append("")
-		lines.append("Lord %s (%s)" % [lord.lord_name, lord.trait_id.capitalize()])
+		lines.append("%s (%s)" % [lord.title(), lord.trait_id.capitalize()])
 		lines.append("Gold %d · Troops %d (quota %d) · Land %d" % [
 			lord.gold, troops.x, troops.y, g.hex_map.tiles_owned_by(lord.id).size()])
 		var names: Array[String] = []

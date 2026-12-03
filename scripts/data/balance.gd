@@ -170,12 +170,16 @@ const TRAITS := {
 	"captain": "+20% troop attack",
 	"herald": "+8s of your command time",
 	"steward": "Pays you 6 gold per phase",
+	"bishop": "Tiles yield 125% gold (rounded up)",
 }
 const TRAIT_CASTLE_HP := 100.0
 const TRAIT_ATTACK_BONUS := 0.2
 const TRAIT_COMMAND_BONUS := 8.0
 ## DECIDED: stewards pay you directly. Placeholder amount, per steward, per build phase.
 const STEWARD_PAYS_YOU := 6
+## Decided (Dec 3): a bishop's lord (or you, with a bishop champion) gets this much more
+## gold from each of their tiles, rounded up per tile. Stacks per bishop.
+const BISHOP_GOLD_BONUS := 0.25
 
 # --- Cards -------------------------------------------------------------------
 ## Decided: the hand is drawn up to its limit at the start of every build phase,
@@ -190,11 +194,14 @@ const LAND_CARDS := {
 	Terrain.Type.WOODS: 12,
 	Terrain.Type.MOUNTAINS: 6,
 }
-## One character per trait.
+## One character per trait. A name with a title ("Bishop Hugh") is shown as is; others
+## are styled "Lord <name>", or with their title from LADIES.
 const CHARACTERS := [
 	["Aldric", "marshal"], ["Brenna", "castellan"], ["Cedric", "captain"],
-	["Dunstan", "herald"], ["Elowen", "steward"],
+	["Dunstan", "herald"], ["Elowen", "steward"], ["Bishop Hugh", "bishop"],
 ]
+## Characters styled "Lady <name>" rather than "Lord <name>".
+const LADIES := ["Brenna", "Elowen"]
 
 ## DECIDED: event cards sit in your hand until played; calamities resolve the moment
 ## they're drawn and are announced with their effect. Which cards, their effects and
@@ -268,7 +275,7 @@ const IMPROVEMENTS := {
 	"church": {"name": "Church", "count": 2, "cost": 20, "terrain": [],
 		"short": "Faster lights and heavies. 2g tithe.",
 		"text": "Lights and heavies here train 1.5× as fast. Owner pays a 2 gold tithe each phase."},
-	"agriculture": {"name": "Intensive Agriculture", "count": 2, "cost": 25, "terrain": [],
+	"agriculture": {"name": "Manor Houses", "count": 2, "cost": 25, "terrain": [],
 		"short": "+1 knight slot.",
 		"text": "+1 knight quota on this tile."},
 	"smithy": {"name": "Smithy", "count": 1, "cost": 25, "terrain": [],
@@ -283,7 +290,7 @@ const IMPROVEMENTS := {
 	"lumber_camp": {"name": "Lumber Camp", "count": 2, "cost": 15, "terrain": [Terrain.Type.WOODS],
 		"short": "+5 gold. Woods only.",
 		"text": "+5 gold from this tile. Woods only."},
-	"reliquary": {"name": "Reliquary", "count": 2, "cost": 20, "terrain": [],
+	"reliquary": {"name": "Reliquary", "count": 1, "cost": 20, "terrain": [],
 		"short": "No gold or troops here, ever. +1 hand size.",
 		"text": "This tile yields no gold and raises no troops, forever. While you own it, your hand holds one more card."},
 }

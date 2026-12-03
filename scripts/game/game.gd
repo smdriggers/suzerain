@@ -370,7 +370,7 @@ func _on_castle_fallen(c: Castle) -> void:
 		for u in units_of(lord.id):
 			u.die()
 		lords.erase(lord.id)
-		notify("Lord %s has fallen. Their land lies fallow." % lord.lord_name)
+		notify("%s has fallen. Their land lies fallow." % lord.title())
 	else:
 		for u in units_at(c):
 			u.reassign(home_castle, _idle_slot(home_castle))
@@ -392,7 +392,7 @@ func owner_name(owner_id: int) -> String:
 	if owner_id == HexMap.PLAYER:
 		return "You"
 	if lords.has(owner_id):
-		return "Lord " + (lords[owner_id] as Lord).lord_name
+		return (lords[owner_id] as Lord).title()
 	return "Unowned"
 
 
@@ -422,7 +422,20 @@ func tile_gold(hex: Vector2i) -> int:
 			gold -= Balance.CHURCH_TITHE
 		"reliquary":
 			gold = 0
+	if gold > 0:
+		gold = ceili(gold * gold_mult(hex_map.owner_of(hex)))
 	return gold
+
+
+## Multiplier on an owner's tile gold from their bishops (a lord's own trait and
+## retainers, or your champions).
+func gold_mult(owner_id: int) -> float:
+	var bishops := 0
+	if owner_id == HexMap.PLAYER:
+		bishops = player_trait("bishop")
+	elif lords.has(owner_id):
+		bishops = (lords[owner_id] as Lord).count_trait("bishop")
+	return 1.0 + Balance.BISHOP_GOLD_BONUS * bishops
 
 
 ## Your hand size: the base limit plus one per reliquary on land you own.
@@ -899,7 +912,7 @@ func player_attack_mult() -> float:
 
 ## A character played on one of your castles serves you: their trait is yours (marshal
 ## lances on the home tile, castellan HP on the home castle, captains for your troops,
-## heralds for your command of every vassal, stewards add gold), and they ride from that
+## heralds for your command of every vassal, stewards add gold, bishops raise your tiles' gold), and they ride from that
 ## castle as your champion.
 func _add_player_champion(card: Card, castle: Castle) -> void:
 	player_retainers.append(card)

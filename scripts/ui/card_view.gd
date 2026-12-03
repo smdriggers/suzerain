@@ -21,6 +21,7 @@ const TRAIT_COLORS := {
 	"captain": Color("b0752a"),
 	"herald": Color("3b6e8e"),
 	"steward": Color("4d7a3d"),
+	"bishop": Color("6b4a8e"),
 }
 
 var card: Card
@@ -91,7 +92,7 @@ func _draw() -> void:
 	else:
 		var tc: Color = TRAIT_COLORS.get(card.trait_id, Color.GRAY)
 		draw_rect(art, tc.darkened(0.35 + (1.0 - dim)))
-		_draw_crest(art.get_center(), tc.lightened(0.15).darkened(1.0 - dim), card.character_name.substr(0, 1))
+		_draw_crest(art.get_center(), tc.lightened(0.15).darkened(1.0 - dim), card.character_name.get_slice(" ", card.character_name.get_slice_count(" ") - 1).substr(0, 1))
 	draw_rect(art, INK, false, 1.0)
 
 	# Footer text

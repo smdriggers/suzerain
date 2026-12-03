@@ -288,6 +288,26 @@ func _test_game() -> void:
 	game.play_card(0, lord_hex)
 	check(game.income(HexMap.PLAYER) == base_income + Balance.STEWARD_PAYS_YOU, "a steward pays you directly")
 
+	# --- Bishops: 125% gold from each of their lord's tiles, rounded up per tile
+	var bishop_tiles := game.hex_map.tiles_owned_by(lord.id)
+	var plain_gold := {}
+	for h in bishop_tiles:
+		plain_gold[h] = game.tile_gold(h)
+	var lord_income := game.income(lord.id)
+	var player_income := game.income(HexMap.PLAYER)
+	_set_hand(game, [Card.character("Bishop Test", "bishop")])
+	game.play_card(0, lord_hex)
+	var expect := 0
+	for h in bishop_tiles:
+		expect += ceili(plain_gold[h] * 1.25) if plain_gold[h] > 0 else plain_gold[h]
+	check(game.income(lord.id) == expect and expect > lord_income, "a bishop raises his lord's tile gold to 125%, rounded up")
+	check(game.income(HexMap.PLAYER) == player_income, "but not yours")
+	var titled := Lord.new()
+	titled.lord_name = "Bishop Hugh"
+	var lady := Lord.new()
+	lady.lord_name = "Elowen"
+	check(lady.title() == "Lady Elowen" and titled.title() == "Bishop Hugh" and lord.title() == "Lord " + lord.lord_name, "ladies are styled Lady; titled names aren't styled Lord")
+
 	# --- Your own champions
 	var attack_before := game.player_attack_mult()
 	var home_hp_before := game.home_castle.max_hp
@@ -403,7 +423,7 @@ func _test_game() -> void:
 	_set_hand(game, [Card.of_kind(Card.Kind.IMPROVEMENT, "agriculture")])
 	check(game.play_card(0, lord_plain), "improve a lord's land")
 	check(lord.gold == 100 - Balance.IMPROVEMENTS["agriculture"]["cost"] and game.money == gold, "the lord pays for their own land")
-	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "intensive agriculture adds a knight slot")
+	check(game.tile_quota(lord_plain)[Balance.UnitType.KNIGHT] == knights_q + 1, "manor houses add a knight slot")
 	# --- Lords upgrade their own castle and land
 	var lord_lvl := lord.castle.level
 	var lord_tiles_before := 0

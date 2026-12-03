@@ -7,7 +7,7 @@ signal destroyed(imp: Improvement)
 
 const RADIUS := 13.0
 const BADGES := {
-	"church": "Ch", "agriculture": "Ag", "smithy": "Sm", "armorer": "Ar",
+	"church": "Ch", "agriculture": "Mh", "smithy": "Sm", "armorer": "Ar",
 	"mine": "Mi", "lumber_camp": "Lc", "reliquary": "Re",
 }
 const PARCHMENT := Color("e8dcc0")
