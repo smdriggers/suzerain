@@ -253,8 +253,15 @@ func _rebuild_hex(hex: Vector2i) -> void:
 		return
 	var terrain: int = tiles[hex]
 	var has_castle := castle_hexes.has(hex)
-	var model := Terrain3D.tile_model(_model_terrain(hex), hash(hex))
-	if model != null:
+	var castle_tile := castle_tile_path(hex)
+	var model: Node3D = Terrain3D.castle_tile_model(castle_tile) if castle_tile != "" \
+		else Terrain3D.tile_model(_model_terrain(hex), hash(hex))
+	if model != null and castle_tile != "":
+		# A tile with the castle built into its own ground (the Castle node draws the
+		# castle itself); its props were already cleared where the castle stands.
+		model.rotation.y = _model_rot(hex)
+		root.add_child(model)
+	elif model != null:
 		# A hand-made tile from art/, picked and turned per hex so repeats look different.
 		model.rotation.y = _model_rot(hex)
 		root.add_child(model)
@@ -307,14 +314,36 @@ func _rebuild_hex(hex: Vector2i) -> void:
 
 # --- Ground ------------------------------------------------------------------
 
-## What the tile model shows: under a castle, hills flatten to plains.
+## What the tile model shows: under a castle without its own castle tile, hills flatten
+## to plains.
 func _model_terrain(hex: Vector2i) -> int:
 	var t: int = tiles[hex]
-	return Terrain.Type.PLAINS if castle_hexes.has(hex) and t == Terrain.Type.HILLS else t
+	if castle_hexes.has(hex) and t == Terrain.Type.HILLS and castle_tile_path(hex) == "":
+		return Terrain.Type.PLAINS
+	return t
+
+
+## The castle tile for a castle hex (the tile with that castle level built in), or "".
+func castle_tile_path(hex: Vector2i) -> String:
+	if not castle_hexes.has(hex):
+		return ""
+	return Terrain3D.castle_tile_path(tiles[hex], hash(hex), int(castle_hexes[hex]))
 
 
 func _model_path(hex: Vector2i) -> String:
-	return Terrain3D.tile_path(_model_terrain(hex), hash(hex))
+	var castle_tile := castle_tile_path(hex)
+	return castle_tile if castle_tile != "" else Terrain3D.tile_path(_model_terrain(hex), hash(hex))
+
+
+## Where a castle on this hex stands, in map pixels: the keep's spot on a castle tile
+## (a hilltop), or the middle of the hex. The same for every castle level.
+func castle_site(hex: Vector2i) -> Vector2:
+	var path := Terrain3D.castle_tile_path(tiles.get(hex, -1), hash(hex), 1)
+	var info := Terrain3D.castle_tile_info(path)
+	if not info.has("site"):
+		return hex_center(hex)
+	var p: Vector3 = (info["site"] as Vector3).rotated(Vector3.UP, _model_rot(hex))
+	return hex_center(hex) + Vector2(p.x, p.z) / View3D.SCALE
 
 
 func _model_rot(hex: Vector2i) -> float:
@@ -332,10 +361,10 @@ func ground_height(pos: Vector2) -> float:
 
 ## Ground height at an offset (world units) from the hex's middle.
 func _local_height(hex: Vector2i, offset: Vector2) -> float:
-	var g := Ground.grid(_model_path(hex), ["_Props", "_Soil"])
+	var g := Ground.grid(_model_path(hex), ["_Props", "_Soil", "_Castle"])
 	var local := Vector3(offset.x, 0, offset.y).rotated(Vector3.UP, -_model_rot(hex))
 	var h := Ground.sample(g, Vector2(local.x, local.z))
-	if castle_hexes.has(hex):
+	if castle_hexes.has(hex) and castle_tile_path(hex) == "":
 		var level := clampi(int(castle_hexes[hex]), 1, Castle.MAX_MODEL_LEVEL)
 		h = maxf(h, Ground.sample(Ground.grid(Castle.MODEL_PATH % level, ["_Build"]), offset))
 	return h

@@ -177,18 +177,26 @@ func _fly(card: Card, from: Rect2, to: Rect2, delay: float, time: float, vanish 
 
 
 ## A drawn card flies from the draw pile into its slot in the hand.
+## The hand may be rebuilt while the card is in the air, so its slot is looked up again
+## after layout and on landing; the slot is always revealed in the end.
 func _fly_in(view: CardView, delay: float) -> void:
 	var card := view.card
 	await get_tree().process_frame
-	if not is_instance_valid(view) or not view.is_inside_tree():
-		_arriving.erase(card)
-		return
-	var ghost := _fly(card, _draw_pile.card_rect(), Rect2(view.global_position, view.size), delay, 0.35)
-	await ghost.tree_exited
+	var slot := _view_for(card)
+	if slot != null:
+		var ghost := _fly(card, _draw_pile.card_rect(), Rect2(slot.global_position, slot.size), delay, 0.35)
+		await ghost.tree_exited
 	_arriving.erase(card)
+	slot = _view_for(card)
+	if slot != null:
+		slot.modulate.a = 1.0
+
+
+func _view_for(card: Card) -> CardView:
 	for v in _hand_box.get_children():
-		if (v as CardView).card == card:
-			v.modulate.a = 1.0
+		if (v as CardView).card == card and not v.is_queued_for_deletion():
+			return v
+	return null
 
 
 ## A calamity is shown big in the middle of the screen before it goes to the discard pile.

@@ -298,7 +298,8 @@ func _create_castle(hex: Vector2i, owner_id: int, hp: float, home: bool) -> Cast
 	c.max_hp = hp
 	c.hp = hp
 	c.color = owner_color(owner_id)
-	c.position = hex_map.hex_center(hex)
+	# On a castle tile the castle stands at its keep (a hilltop), not the hex middle.
+	c.position = hex_map.castle_site(hex)
 	c.fallen.connect(_on_castle_fallen)
 	castle_layer.add_child(c)
 	castles.append(c)

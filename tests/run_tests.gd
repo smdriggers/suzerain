@@ -574,6 +574,14 @@ func _test_ground() -> void:
 	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(game)
 	await process_frame
+	# The opening hand flies in from the draw pile and ends up visible.
+	for i in 60:
+		await process_frame
+	var hidden := 0
+	for v in game.hud._hand_box.get_children():
+		if v.modulate.a < 0.5:
+			hidden += 1
+	check(game.hud._hand_box.get_child_count() == game.deck.hand.size() and hidden == 0, "the opening hand shows once it has flown in")
 	var map := game.hex_map
 	check(is_equal_approx(map.ground_height(map.hex_center(Vector2i(4, 0))), -HexMap.FOG_DROP), "fog ground sits low")
 	var any_raised := false
@@ -590,6 +598,17 @@ func _test_ground() -> void:
 		for b in range(a + 1, spots.size()):
 			apart = apart and Vector2(spots[a].x, spots[a].y).distance_to(Vector2(spots[b].x, spots[b].y)) >= spots[a].z + spots[b].z
 	check(apart, "building spots don't overlap")
+	# A castle on hills is built into a castle tile and stands on its hilltop.
+	var hill := Vector2i(1, 0)
+	var site := map.castle_site(hill)
+	var c := game._create_castle(hill, HexMap.PLAYER, Balance.CASTLE_HP, false)
+	check(c.position == site and map.hex_at(site) == hill, "a hill castle stands at its site, inside its hex")
+	await process_frame
+	check(map.castle_tile_path(hill).ends_with("_1.glb") and map.ground_height(site) > 0.1, "on a castle tile, up on the hill")
+	c.level = 3
+	await process_frame
+	check(map.castle_tile_path(hill).ends_with("_3.glb"), "a castle's tile follows its level")
+	game._on_castle_fallen(c)
 	# Tile actions are icon buttons floating over the selected tile.
 	game._select_hex(Vector2i(1, 0), true)
 	await process_frame
