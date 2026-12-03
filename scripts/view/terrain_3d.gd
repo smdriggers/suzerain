@@ -21,10 +21,106 @@ static var _scenes: Dictionary = {}
 static var _vertex_color_mat: StandardMaterial3D
 
 
+## Hand-made buildings (art/buildings.blend): improvements by id, and the building each
+## tile level adds by terrain (level_<terrain>_<level>).
+const BUILDING_DIR := "res://assets/models/buildings/"
+
+
+## An instance of a building model, vertex-coloured; null if there's no such file.
+static func building_model(file_name: String) -> Node3D:
+	var path := BUILDING_DIR + file_name + ".glb"
+	if not _scenes.has(path):
+		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
+	var scene: PackedScene = _scenes[path]
+	if scene == null:
+		return null
+	var node := scene.instantiate() as Node3D
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = vertex_color_material()
+	return node
+
+
+## The building a tile gains at `level` (2 or 3) for its terrain.
+static func level_model(type: int, level: int) -> Node3D:
+	return building_model("level_%s_%d" % [MODEL_NAMES.get(type, ""), level])
+
+
+static func vertex_color_material() -> StandardMaterial3D:
+	if _vertex_color_mat == null:
+		_vertex_color_mat = StandardMaterial3D.new()
+		_vertex_color_mat.vertex_color_use_as_albedo = true
+		_vertex_color_mat.roughness = 0.85
+	return _vertex_color_mat
+
+
+## Tiles with a castle built into them (art/castle_tiles.blend), one per tile variant and
+## castle level: res://assets/models/castle_tiles/<name>_NN_L.glb. Each holds the tile's
+## ground and props, a "*_Castle" mesh, a "Banner*" node (top of the keep) and a "Site*"
+## node (the keep's foot, where the castle stands in the game).
+const CASTLE_TILE_DIR := "res://assets/models/castle_tiles/"
+
+## path -> {"castle": Mesh, "banner": Vector3, "site": Vector3}, or {} if missing.
+static var _castle_info: Dictionary = {}
+
+
+## The castle tile for a terrain, seed and castle level; "" if there isn't one.
+static func castle_tile_path(type: int, seed_value: int, level: int) -> String:
+	var path := "%s%s_%02d_%d.glb" % [CASTLE_TILE_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1, clampi(level, 1, 3)]
+	return path if ResourceLoader.exists(path) else ""
+
+
+## The castle mesh and the banner and site points of a castle tile, in the tile's space.
+static func castle_tile_info(path: String) -> Dictionary:
+	if _castle_info.has(path):
+		return _castle_info[path]
+	var info := {}
+	if path != "":
+		var root := (load(path) as PackedScene).instantiate() as Node3D
+		for n in root.find_children("*", "", true, false):
+			var xf := _relative(n as Node3D, root)
+			if n is MeshInstance3D and String(n.name).ends_with("_Castle"):
+				info["castle"] = (n as MeshInstance3D).mesh
+				info["castle_xf"] = xf
+			elif String(n.name).begins_with("Banner"):
+				info["banner"] = xf.origin
+			elif String(n.name).begins_with("Site"):
+				info["site"] = xf.origin
+		root.free()
+	_castle_info[path] = info
+	return info
+
+
+static func _relative(node: Node3D, root: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var n: Node = node
+	while n != null and n != root:
+		if n is Node3D:
+			xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	return xf
+
+
+## An instance of a castle tile without its castle (the Castle node draws that).
+static func castle_tile_model(path: String) -> Node3D:
+	if not _scenes.has(path):
+		_scenes[path] = load(path)
+	var node := (_scenes[path] as PackedScene).instantiate() as Node3D
+	for n in node.find_children("*_Castle", "", true, false):
+		n.free()
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = vertex_color_material()
+	return node
+
+
+## The model file for a terrain and seed (it may not exist).
+static func tile_path(type: int, seed_value: int) -> String:
+	return "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+
+
 ## An instance of one of the terrain's tile models, chosen by `seed_value`; null if the
 ## terrain has no models yet.
 static func tile_model(type: int, seed_value: int) -> Node3D:
-	var path := "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+	var path := tile_path(type, seed_value)
 	if not _scenes.has(path):
 		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
 	var scene: PackedScene = _scenes[path]
@@ -32,12 +128,8 @@ static func tile_model(type: int, seed_value: int) -> Node3D:
 		return null
 	var node := scene.instantiate() as Node3D
 	# The tiles are coloured with vertex colours; the imported material ignores them.
-	if _vertex_color_mat == null:
-		_vertex_color_mat = StandardMaterial3D.new()
-		_vertex_color_mat.vertex_color_use_as_albedo = true
-		_vertex_color_mat.roughness = 0.85
 	for mi in node.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).material_override = _vertex_color_mat
+		(mi as MeshInstance3D).material_override = vertex_color_material()
 	return node
 const SNOW := Color("eef2f5")
 const WALL := Color("e8dcc0")

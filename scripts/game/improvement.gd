@@ -18,9 +18,13 @@ var id := ""
 var max_hp := Balance.IMPROVEMENT_HP
 var hp := Balance.IMPROVEMENT_HP
 var alive := true
+## Height of the ground it stands on (world units).
+var ground := 0.0
 var _flash := 0.0
 var _view: Node3D
-var _mat: StandardMaterial3D
+var _meshes: Array[MeshInstance3D] = []
+var _flashing := false
+static var _flash_mat: StandardMaterial3D
 var _hp_bar: HpBar3D
 
 
@@ -41,29 +45,45 @@ func repair(fraction: float) -> void:
 func _ready() -> void:
 	_view = Node3D.new()
 	add_child(_view)
-	_mat = View3D.own_mat(PARCHMENT)
-	# A small workshop: stone base, timber hall, roof.
-	View3D.part(_view, View3D.cylinder(0.3, 0.32, 0.06, 6), View3D.mat(Color("8f8676")), Vector3(0, 0.03, 0))
-	View3D.part(_view, View3D.box(Vector3(0.34, 0.22, 0.26)), _mat, Vector3(0, 0.17, 0))
-	View3D.part(_view, View3D.prism(Vector3(0.32, 0.16, 0.4)), View3D.mat(Color("6d4a3a")), Vector3(0, 0.36, 0)).rotation.y = PI * 0.5
-	var badge := Label3D.new()
-	badge.text = BADGES.get(id, "?")
-	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	badge.no_depth_test = true
-	badge.font_size = 48
-	badge.outline_size = 12
-	badge.pixel_size = 0.004
-	badge.modulate = PARCHMENT
-	badge.outline_modulate = INK
-	badge.position = Vector3(0, 0.62, 0)
-	_view.add_child(badge)
+	var model := Terrain3D.building_model(id)
+	if model != null:
+		model.rotation.y = float(absi(hash(hex)) % 6) * PI / 3.0
+		_view.add_child(model)
+		_meshes.assign(model.find_children("*", "MeshInstance3D", true, false))
+	else:
+		# No model for this improvement: a small workshop with its badge.
+		var mat := View3D.own_mat(PARCHMENT)
+		View3D.part(_view, View3D.box(Vector3(0.34, 0.22, 0.26)), mat, Vector3(0, 0.13, 0))
+		View3D.part(_view, View3D.prism(Vector3(0.32, 0.16, 0.4)), View3D.mat(Color("6d4a3a")), Vector3(0, 0.32, 0)).rotation.y = PI * 0.5
+		var badge := Label3D.new()
+		badge.text = BADGES.get(id, "?")
+		badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		badge.font_size = 48
+		badge.outline_size = 12
+		badge.pixel_size = 0.004
+		badge.modulate = PARCHMENT
+		badge.outline_modulate = INK
+		badge.position = Vector3(0, 0.62, 0)
+		_view.add_child(badge)
 	_hp_bar = HpBar3D.new(0.55)
-	_hp_bar.position = Vector3(0, 0.85, 0)
+	_hp_bar.position = Vector3(0, 0.7, 0)
 	_view.add_child(_hp_bar)
+
+
+static func _flash_material() -> StandardMaterial3D:
+	if _flash_mat == null:
+		_flash_mat = Terrain3D.vertex_color_material().duplicate()
+		_flash_mat.emission_enabled = true
+		_flash_mat.emission = Color("ff8a6a")
+		_flash_mat.emission_energy_multiplier = 0.6
+	return _flash_mat
 
 
 func _process(delta: float) -> void:
 	_flash -= delta
-	_view.position = View3D.to3(position)
-	_mat.albedo_color = PARCHMENT.lerp(Color("ff8a6a"), 0.6) if _flash > 0.0 else PARCHMENT
+	_view.position = View3D.to3(position, ground)
+	if (_flash > 0.0) != _flashing:
+		_flashing = _flash > 0.0
+		for mi in _meshes:
+			mi.material_override = _flash_material() if _flashing else Terrain3D.vertex_color_material()
 	_hp_bar.set_fraction(hp / max_hp, Color("e0a040"))

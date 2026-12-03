@@ -35,8 +35,11 @@ var owner_colors: Dictionary = {}
 ## Vector2i -> tile level (absent = 1). Raised with gold or upgrade cards; kept when
 ## the tile changes hands.
 var levels: Dictionary = {}
-## Vector2i -> true for hexes with a castle on them; their tile is drawn as bare ground.
+## Vector2i -> castle level for hexes with a castle on them; their tile is drawn as bare
+## ground and the castle's own ground (its motte) counts as the ground there.
 var castle_hexes: Dictionary = {}
+## Vector2i -> true for tiles with an improvement: the props under it are cleared.
+var improved: Dictionary = {}
 
 var hover_hex := Vector2i.ZERO
 var hover_state: int = Hover.NONE
@@ -51,6 +54,8 @@ var _view_sig := 0
 ## Vector2i -> Node3D for that hex, and the state it was last built from.
 var _hex_nodes: Dictionary = {}
 var _hex_keys: Dictionary = {}
+## [hex, model, castle] -> building_spots result.
+var _spots: Dictionary = {}
 var _hover_ring: MeshInstance3D
 var _select_ring: MeshInstance3D
 
@@ -191,7 +196,7 @@ func level_of(hex: Vector2i) -> int:
 func _process(_delta: float) -> void:
 	if _view == null:
 		_build_view()
-	var sig := [tiles, owners, levels, owner_colors, castle_hexes].hash()
+	var sig := [tiles, owners, levels, owner_colors, castle_hexes, improved].hash()
 	if sig != _view_sig:
 		_view_sig = sig
 		for hex in HexCoord.in_radius(HOME, map_radius):
@@ -227,7 +232,7 @@ func _hex_key(hex: Vector2i) -> Array:
 	if is_placed(hex):
 		var tile_owner := owner_of(hex)
 		var col: Color = owner_colors.get(tile_owner, Color.TRANSPARENT) if tile_owner != NO_OWNER else Color.TRANSPARENT
-		return [tiles[hex], col, level_of(hex), castle_hexes.has(hex)]
+		return [tiles[hex], col, level_of(hex), castle_hexes.get(hex, 0), improved.has(hex)]
 	if can_place(hex):
 		return ["playable"]
 	return ["edge" if HexCoord.distance(HOME, hex) == map_radius else "fog"]
@@ -248,17 +253,38 @@ func _rebuild_hex(hex: Vector2i) -> void:
 		return
 	var terrain: int = tiles[hex]
 	var has_castle := castle_hexes.has(hex)
-	# A castle brings its own ground: under it, hills flatten to plains and trees and
-	# other props are cleared.
-	var model_terrain := Terrain.Type.PLAINS if has_castle and terrain == Terrain.Type.HILLS else terrain
-	var model := Terrain3D.tile_model(model_terrain, hash(hex))
-	if model != null:
-		# A hand-made tile from art/, picked and turned per hex so repeats look different.
-		model.rotation.y = float(absi(hash(hex) >> 4) % 6) * PI / 3.0
+	var castle_tile := castle_tile_path(hex)
+	var model: Node3D = Terrain3D.castle_tile_model(castle_tile) if castle_tile != "" \
+		else Terrain3D.tile_model(_model_terrain(hex), hash(hex))
+	if model != null and castle_tile != "":
+		# A tile with the castle built into its own ground (the Castle node draws the
+		# castle itself); its props were already cleared where the castle stands.
+		model.rotation.y = _model_rot(hex)
 		root.add_child(model)
-		if has_castle:
-			for props in model.find_children("*_Props", "", true, false):
+	elif model != null:
+		# A hand-made tile from art/, picked and turned per hex so repeats look different.
+		model.rotation.y = _model_rot(hex)
+		root.add_child(model)
+		# A castle brings its own ground: its tile loses its props. Elsewhere props only
+		# make way for buildings.
+		var clear: Array = []
+		if not has_castle:
+			var spots := building_spots(hex)
+			var used: Array = []
+			if improved.has(hex):
+				used.append(0)
+			for i in mini(level_of(hex), spots.size()) - 1:
+				used.append(i + 1)
+			for i in used:
+				var p: Vector3 = spots[i]
+				var local := Vector3(p.x, 0, p.y).rotated(Vector3.UP, -model.rotation.y)
+				clear.append(Vector3(local.x, local.z, p.z + 0.1))
+		for props in model.find_children("*_Props", "", true, false):
+			if has_castle:
 				props.queue_free()
+			elif not clear.is_empty():
+				var mi := props as MeshInstance3D
+				mi.mesh = Ground.cleared_props(_model_path(hex) + mi.name, mi.mesh, clear)
 	else:
 		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(Terrain.COLORS[terrain]))
 		var art := Node3D.new()
@@ -271,8 +297,137 @@ func _rebuild_hex(hex: Vector2i) -> void:
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if has_castle:
 		return
-	# A cottage per level above 1, on opposite sides of the middle (where an improvement sits).
+	# A building per level above 1, on the flattest spots after the improvement's.
 	var turn := float(absi(hash(hex)) % 360) * PI / 180.0
-	for i in level_of(hex) - 1:
-		var dir := Vector2.RIGHT.rotated(turn + i * PI)
-		Terrain3D.house(root, Vector3(dir.x * 0.58, 0, dir.y * 0.5), -turn)
+	var spots := building_spots(hex)
+	for i in mini(level_of(hex), spots.size()) - 1:
+		var p: Vector3 = spots[i + 1]
+		var at := Vector3(p.x, spot_height(hex, Vector2(p.x, p.y), p.z), p.y)
+		var building := Terrain3D.level_model(terrain, i + 2)
+		if building == null:
+			Terrain3D.house(root, at, turn + i * PI * 0.5)
+			continue
+		building.position = at
+		building.rotation.y = turn + i * PI * 0.5
+		root.add_child(building)
+
+
+# --- Ground ------------------------------------------------------------------
+
+## What the tile model shows: under a castle without its own castle tile, hills flatten
+## to plains.
+func _model_terrain(hex: Vector2i) -> int:
+	var t: int = tiles[hex]
+	if castle_hexes.has(hex) and t == Terrain.Type.HILLS and castle_tile_path(hex) == "":
+		return Terrain.Type.PLAINS
+	return t
+
+
+## The castle tile for a castle hex (the tile with that castle level built in), or "".
+func castle_tile_path(hex: Vector2i) -> String:
+	if not castle_hexes.has(hex):
+		return ""
+	return Terrain3D.castle_tile_path(tiles[hex], hash(hex), int(castle_hexes[hex]))
+
+
+func _model_path(hex: Vector2i) -> String:
+	var castle_tile := castle_tile_path(hex)
+	return castle_tile if castle_tile != "" else Terrain3D.tile_path(_model_terrain(hex), hash(hex))
+
+
+## Where a castle on this hex stands, in map pixels: the keep's spot on a castle tile
+## (a hilltop), or the middle of the hex. The same for every castle level.
+func castle_site(hex: Vector2i) -> Vector2:
+	var path := Terrain3D.castle_tile_path(tiles.get(hex, -1), hash(hex), 1)
+	var info := Terrain3D.castle_tile_info(path)
+	if not info.has("site"):
+		return hex_center(hex)
+	var p: Vector3 = (info["site"] as Vector3).rotated(Vector3.UP, _model_rot(hex))
+	return hex_center(hex) + Vector2(p.x, p.z) / View3D.SCALE
+
+
+func _model_rot(hex: Vector2i) -> float:
+	return float(absi(hash(hex) >> 4) % 6) * PI / 3.0
+
+
+## Height of the ground (world units) under a map position: the tile model's surface,
+## or a castle's mound; fog sits a little lower.
+func ground_height(pos: Vector2) -> float:
+	var hex := hex_at(pos)
+	if not is_placed(hex):
+		return -FOG_DROP
+	return _local_height(hex, (pos - hex_center(hex)) * View3D.SCALE)
+
+
+## Ground height at an offset (world units) from the hex's middle.
+func _local_height(hex: Vector2i, offset: Vector2) -> float:
+	var g := Ground.grid(_model_path(hex), ["_Props", "_Soil", "_Castle"])
+	var local := Vector3(offset.x, 0, offset.y).rotated(Vector3.UP, -_model_rot(hex))
+	var h := Ground.sample(g, Vector2(local.x, local.z))
+	if castle_hexes.has(hex) and castle_tile_path(hex) == "":
+		var level := clampi(int(castle_hexes[hex]), 1, Castle.MAX_MODEL_LEVEL)
+		h = maxf(h, Ground.sample(Ground.grid(Castle.MODEL_PATH % level, ["_Build"]), offset))
+	return h
+
+
+## Where a building of footprint `radius` at `offset` stands: the average ground under
+## it (its plinth reaches down to the lowest point).
+func spot_height(hex: Vector2i, offset: Vector2, radius: float) -> float:
+	var total := _local_height(hex, offset)
+	for i in 6:
+		total += _local_height(hex, offset + Vector2.RIGHT.rotated(i * PI / 3.0) * radius)
+	return total / 7.0
+
+
+## How uneven the ground is under a footprint (highest minus lowest point).
+func _roughness(hex: Vector2i, offset: Vector2, radius: float) -> float:
+	var lo := INF
+	var hi := -INF
+	for r in [0.0, radius * 0.5, radius]:
+		for i in (1 if r == 0.0 else 6):
+			var h := _local_height(hex, offset + Vector2.RIGHT.rotated(i * PI / 3.0) * r)
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+	return hi - lo
+
+
+## Footprint radius (world units) of an improvement and of a level building.
+const IMPROVEMENT_RADIUS := 0.26
+const LEVEL_BUILDING_RADIUS := 0.17
+
+## Where buildings go on a tile, as Vector3(x, z, radius) offsets in world units from its
+## middle: [0] the improvement, then one per tile level above 1. Picked from fixed
+## candidates, flattest and lowest first, so nothing perches on a peak.
+func building_spots(hex: Vector2i) -> Array:
+	var key := [hex, _model_path(hex), castle_hexes.get(hex, 0)]
+	if _spots.has(key):
+		return _spots[key]
+	var candidates: Array[Vector2] = [Vector2.ZERO]
+	for i in 6:
+		candidates.append(Vector2.RIGHT.rotated(PI / 6.0 + i * PI / 3.0) * 0.45)
+		candidates.append(Vector2.RIGHT.rotated(i * PI / 3.0) * 0.5)
+	var scored: Array = []
+	for c in candidates:
+		var score := _roughness(hex, c, IMPROVEMENT_RADIUS) + _local_height(hex, c) * 0.3 + c.length() * 0.08
+		scored.append([score, c])
+	scored.sort_custom(func(a, b): return a[0] < b[0])
+	var out: Array = []
+	for entry in scored:
+		var c: Vector2 = entry[1]
+		var r := IMPROVEMENT_RADIUS if out.is_empty() else LEVEL_BUILDING_RADIUS
+		var clear := true
+		for o in out:
+			if c.distance_to(Vector2(o.x, o.y)) < r + o.z + 0.06:
+				clear = false
+		if clear:
+			out.append(Vector3(c.x, c.y, r))
+		if out.size() == Balance.TILE_MAX_LEVEL:
+			break
+	_spots[key] = out
+	return out
+
+
+## Where a tile's improvement stands, in map pixels.
+func improvement_spot(hex: Vector2i) -> Vector2:
+	var p: Vector3 = building_spots(hex)[0]
+	return hex_center(hex) + Vector2(p.x, p.y) / View3D.SCALE

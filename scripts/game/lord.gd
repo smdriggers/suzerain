@@ -12,6 +12,8 @@ var retainers: Array[Card] = []
 var command_time_left := 0.0
 ## Set by the Defiant Vassal calamity: no command time next wave.
 var defiant := false
+## Command seconds from Favor cards played in the build phase, added next wave.
+var favor_bonus := 0.0
 
 
 ## The lord's own trait plus every retainer's trait.

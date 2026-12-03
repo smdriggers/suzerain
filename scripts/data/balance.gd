@@ -228,7 +228,19 @@ const EVENTS := {
 	"master_mason": {"name": "Master Mason", "count": 1, "target": "castle_level",
 		"short": "Upgrade one of your castles free.",
 		"text": "Play on one of your castles: it goes up a level for free."},
+	# Decided (Dec 3): scout, favor and crusade. "anytime": playable during a wave too.
+	# Placeholder counts and sizes.
+	"scout": {"name": "Scout", "count": 5, "target": "open",
+		"short": "Reveal two tiles of unknown land.",
+		"text": "Play on an open hex touching known land: it and an open hex beside it are revealed as random terrain."},
+	"favor": {"name": "Favor", "count": 2, "target": "lord", "anytime": true,
+		"short": "+15s command of one lord's troops.",
+		"text": "Play on a lord's land, in the build phase or during a wave: 15 more seconds of command over their troops (this wave, or the next)."},
+	"crusade": {"name": "Crusade", "count": 1, "target": "any", "anytime": true,
+		"short": "No command limit on vassals for a wave.",
+		"text": "Play anywhere, in the build phase or during a wave: you command every vassal's troops without limit for this wave (or the next, from the build phase)."},
 }
+const FAVOR_SECONDS := 15.0
 const AID_MAX := 30
 const MUSTER_TURNS := 2.0
 const HARVEST_PER_PLAINS := 3

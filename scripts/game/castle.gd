@@ -96,6 +96,9 @@ func _process(_delta: float) -> void:
 	if key != _view_key:
 		_view_key = key
 		_rebuild()
+		if alive and game != null:
+			# The tile under a castle takes its ground (the motte) from the castle's level.
+			game.hex_map.castle_hexes[hex] = level
 	var frac := hp / max_hp
 	_hp_bar.set_fraction(frac, Color("6fd86f") if frac > 0.4 else Color("e0a040"))
 	_hp_bar.visible = alive
@@ -104,6 +107,13 @@ func _process(_delta: float) -> void:
 		View3D.stretch_line(_shot_line, top, View3D.to3(position + _last_shot, 0.25), 0.025)
 	else:
 		_shot_line.visible = false
+
+
+## The castle tile for this hex and level (see Terrain3D.castle_tile_info); {} if none.
+func _tile_info() -> Dictionary:
+	if game == null or not game.hex_map.is_placed(hex):
+		return {}
+	return Terrain3D.castle_tile_info(Terrain3D.castle_tile_path(game.hex_map.tiles[hex], hash(hex), level))
 
 
 ## Height of the banner pole's foot: the top of the keep (where arrows are shot from).
@@ -132,14 +142,31 @@ static func _material(alive_look: bool) -> StandardMaterial3D:
 func _rebuild() -> void:
 	if _model != null:
 		_model.queue_free()
-	_model = _model_scene(level).instantiate() as Node3D
-	_view.add_child(_model)
 	var m := _material(alive)
-	for mi in _model.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).material_override = m
-	_banner_base = Vector3(0, 0.4, 0)
-	for n in _model.find_children("Banner*", "", true, false):
-		_banner_base = (n as Node3D).position
+	var info := _tile_info()
+	if info.has("castle"):
+		# Built into its tile: the tile's castle mesh, turned with the tile, from the
+		# hex's middle (this node stands at the keep).
+		var rot: float = game.hex_map._model_rot(hex)
+		var offset := View3D.to3(game.hex_map.hex_center(hex) - position)
+		_model = Node3D.new()
+		_model.position = offset
+		_model.rotation.y = rot
+		var mi := MeshInstance3D.new()
+		mi.mesh = info["castle"]
+		mi.transform = info["castle_xf"]
+		mi.material_override = m
+		_model.add_child(mi)
+		_view.add_child(_model)
+		_banner_base = offset + (info.get("banner", Vector3(0, 0.4, 0)) as Vector3).rotated(Vector3.UP, rot)
+	else:
+		_model = _model_scene(level).instantiate() as Node3D
+		_view.add_child(_model)
+		for mi in _model.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).material_override = m
+		_banner_base = Vector3(0, 0.4, 0)
+		for n in _model.find_children("Banner*", "", true, false):
+			_banner_base = (n as Node3D).position
 	_hp_bar.position = Vector3(0, _banner_base.y + 0.72, 0)
 	if not alive:
 		return
