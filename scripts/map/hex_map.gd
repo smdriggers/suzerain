@@ -16,7 +16,7 @@ const PLAYABLE_COLOR := Color("3a4152")
 ## borders and highlights float above a tile (all in world units; a hex is 1 across).
 const TILE_DEPTH := 0.3
 const FOG_DROP := 0.06
-const RING_HEIGHT := 0.012
+const RING_HEIGHT := 0.03
 const HOVER_COLORS := {
 	Hover.NEUTRAL: Color(1, 1, 1, 0.5),
 	Hover.VALID: Color("7ee07a"),
@@ -245,11 +245,17 @@ func _rebuild_hex(hex: Vector2i) -> void:
 		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(color), Vector3(0, -FOG_DROP, 0))
 		return
 	var terrain: int = tiles[hex]
-	View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(Terrain.COLORS[terrain]))
-	var art := Node3D.new()
-	art.rotation.y = float(absi(hash(hex)) % 6) * PI / 3.0
-	root.add_child(art)
-	Terrain3D.decorate(art, terrain, hash(hex))
+	var model := Terrain3D.tile_model(terrain, hash(hex))
+	if model != null:
+		# A hand-made tile from art/, picked and turned per hex so repeats look different.
+		model.rotation.y = float(absi(hash(hex) >> 4) % 6) * PI / 3.0
+		root.add_child(model)
+	else:
+		View3D.part(root, View3D.hex_prism(tile_r, TILE_DEPTH), View3D.mat(Terrain.COLORS[terrain]))
+		var art := Node3D.new()
+		art.rotation.y = float(absi(hash(hex)) % 6) * PI / 3.0
+		root.add_child(art)
+		Terrain3D.decorate(art, terrain, hash(hex))
 	var tile_owner := owner_of(hex)
 	if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
 		var ring := View3D.part(root, View3D.hex_ring(tile_r - 0.02, tile_r - 0.12), View3D.mat(owner_colors[tile_owner], true), Vector3(0, RING_HEIGHT, 0))

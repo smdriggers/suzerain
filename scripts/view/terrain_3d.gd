@@ -3,7 +3,42 @@ extends RefCounted
 ## Placeholder low-poly 3D decoration for each terrain type, in world units (a hex has
 ## radius 1). Laid out from a seed so neighbouring tiles don't look identical.
 
+## Hand-made tile models (exported from art/*.blend): res://assets/models/tiles/<name>_NN.glb,
+## NN = 01..VARIANTS. Terrain without models falls back to the primitive decoration below.
+const MODEL_NAMES := {
+	Terrain.Type.PLAINS: "plains",
+	Terrain.Type.WOODS: "forest",
+	Terrain.Type.HILLS: "hills",
+	Terrain.Type.MOUNTAINS: "mountains",
+}
+const VARIANTS := 12
+const MODEL_DIR := "res://assets/models/tiles/"
+
 const TRUNK := Color("5b3a22")
+
+## PackedScene per path; null when the file doesn't exist.
+static var _scenes: Dictionary = {}
+static var _vertex_color_mat: StandardMaterial3D
+
+
+## An instance of one of the terrain's tile models, chosen by `seed_value`; null if the
+## terrain has no models yet.
+static func tile_model(type: int, seed_value: int) -> Node3D:
+	var path := "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+	if not _scenes.has(path):
+		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
+	var scene: PackedScene = _scenes[path]
+	if scene == null:
+		return null
+	var node := scene.instantiate() as Node3D
+	# The tiles are coloured with vertex colours; the imported material ignores them.
+	if _vertex_color_mat == null:
+		_vertex_color_mat = StandardMaterial3D.new()
+		_vertex_color_mat.vertex_color_use_as_albedo = true
+		_vertex_color_mat.roughness = 0.85
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = _vertex_color_mat
+	return node
 const SNOW := Color("eef2f5")
 const WALL := Color("e8dcc0")
 const ROOF := Color("b0502e")
