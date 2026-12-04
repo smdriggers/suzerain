@@ -137,6 +137,15 @@ func is_passable_at(pos: Vector2) -> bool:
 	return is_passable_hex(hex_at(pos))
 
 
+## The centre of the nearest passable hex to `pos` (within 3 hexes), or INF if none.
+func nearest_open_center(pos: Vector2) -> Vector2:
+	var best := Vector2.INF
+	for h in HexCoord.in_radius(hex_at(pos), 3):
+		if is_passable_hex(h) and pos.distance_to(hex_center(h)) < pos.distance_to(best):
+			best = hex_center(h)
+	return best
+
+
 func segment_passable(a: Vector2, b: Vector2) -> bool:
 	var steps := maxi(1, ceili(a.distance_to(b) / (hex_size * 0.25)))
 	for i in steps + 1:

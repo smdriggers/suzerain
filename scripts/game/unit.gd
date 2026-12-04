@@ -311,6 +311,9 @@ func _blocked(other: Node2D) -> bool:
 
 
 func _act(delta: float) -> void:
+	if _walk_out_of_mountain(delta):
+		return
+	_drop_blocked_goals()
 	var goal := Vector2.ZERO
 	var reach := 4.0
 	if target != null:
@@ -328,6 +331,39 @@ func _act(delta: float) -> void:
 		return
 	if position.distance_to(goal) > reach:
 		_move_toward(goal, delta)
+
+
+## Second check against mountains (decided Dec 3): a mountain can land where soldiers
+## stand (fog counts as open ground), and a corner can be clipped. Ordinary movement
+## refuses any step onto a mountain, so a soldier inside one would never get out:
+## walk straight to the nearest open hex instead, ignoring the terrain until clear.
+func _walk_out_of_mountain(delta: float) -> bool:
+	var map := game.hex_map
+	if map.is_passable_at(position):
+		return false
+	var exit := map.nearest_open_center(position)
+	if exit == Vector2.INF:
+		return false
+	var dir := exit - position
+	if dir.length() > 0.01:
+		_facing = dir.normalized()
+	position = position.move_toward(exit, speed * 1.5 * delta)
+	_path = PackedVector2Array()
+	_strict_timer = 1.0
+	return true
+
+
+## A waiting spot, post or order that a mountain has since covered is unreachable:
+## move the waiting spot, and drop the post or order.
+func _drop_blocked_goals() -> void:
+	var map := game.hex_map
+	if has_order and not map.is_passable_at(order_point):
+		clear_order()
+	if post != Vector2.INF and not map.is_passable_at(post):
+		post = Vector2.INF
+	if side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive \
+			and not map.is_passable_at(home_castle.position + idle_offset):
+		idle_offset = game.idle_slot(home_castle)
 
 
 func _strike() -> void:

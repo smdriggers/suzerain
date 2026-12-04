@@ -36,6 +36,8 @@ func _run() -> void:
 	await _test_ground()
 	print("== spawn slots")
 	await _test_no_mountain_slots()
+	print("== trapped on mountains")
+	await _test_mountain_traps()
 	print("== 3d view")
 	await _test_view()
 	print("\n%d checks, %d failures" % [_checks, _failures])
@@ -857,6 +859,46 @@ func _test_no_mountain_slots() -> void:
 		sorted = sorted and queue[i]["at"] >= queue[i - 1]["at"]
 	check(queue.size() == Waves.size(12) and sorted, "spawn queue holds the wave in arrival order")
 	check(last >= (Waves.size(12) / 4 - 1) * Balance.SPAWN_INTERVAL - Balance.SPAWN_JITTER, "wave 12 trickles in over time")
+	game.queue_free()
+	await process_frame
+
+
+## A mountain can land where soldiers stand or wait (fog counts as open ground). They
+## must walk out, and never keep a waiting spot, post or order inside it.
+func _test_mountain_traps() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var map := game.hex_map
+	var rock := Vector2i(2, -1)
+	var rock_center := map.hex_center(rock)
+	# Inside: standing deep in the hex when the mountain lands.
+	var inside := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle, HexMap.HOME)
+	inside.position = rock_center + Vector2(3, -2)
+	# Waiting spot: the castle slot falls in the new mountain.
+	var waiter := game._spawn_friendly(Balance.UnitType.HEAVY, game.home_castle, HexMap.HOME)
+	waiter.idle_offset = rock_center - game.home_castle.position
+	# Post: posted on ground that becomes a mountain.
+	var poster := game._spawn_friendly(Balance.UnitType.KNIGHT, game.home_castle, HexMap.HOME)
+	poster.post = rock_center + Vector2(-4, 4)
+	# Order: marching to a point that becomes a mountain.
+	var marcher := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle, HexMap.HOME)
+	marcher.give_order(rock_center)
+	# Enemy caught in the same hex.
+	var foe := game.spawn_enemy(Balance.UnitType.HEAVY, rock_center + Vector2(-6, 0))
+	map.place_tile(rock, Terrain.Type.MOUNTAINS)
+	for i in 60 * 4:
+		await physics_frame
+	var soldiers: Array[Unit] = [inside, waiter, poster, marcher]
+	var out := true
+	for u in soldiers:
+		out = out and map.is_passable_at(u.position)
+	check(out, "soldiers caught by a new mountain walk out of it")
+	check(not is_instance_valid(foe) or not foe.alive or map.is_passable_at(foe.position), "enemies caught by a new mountain walk out of it")
+	check(map.is_passable_at(game.home_castle.position + waiter.idle_offset), "a waiting spot on a new mountain moves")
+	check(poster.post == Vector2.INF or map.is_passable_at(poster.post), "a post on a new mountain is dropped")
+	check(not marcher.has_order or map.is_passable_at(marcher.order_point), "an order into a new mountain is dropped")
 	game.queue_free()
 	await process_frame
 
