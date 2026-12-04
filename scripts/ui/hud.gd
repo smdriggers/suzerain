@@ -32,7 +32,7 @@ CONTROLS
 Click or drag: select troops. Double-click a soldier: select every soldier of that kind on screen.
 Right-click: direct the selected troops (posts them in the build phase). Right-click your castle: station them there. X cancels orders.
 Space: start the wave.  P: pause.  Esc: clear the selection, or open the menu.  H: this page.
-WASD, arrows or middle-drag: pan.  Mouse wheel: zoom.  M: mute.  F1: debug tools."""
+WASD, arrows or middle-drag: pan.  Mouse wheel: zoom.  M: mute.  F1: debug tools (F2 unlimited gold, F3 unlimited build time)."""
 
 var game: Game
 
@@ -64,6 +64,8 @@ var _end_label: Label
 var _end_detail: Label
 var _debug_panel: PanelContainer
 var _debug_type: OptionButton
+var _debug_gold_box: CheckBox
+var _debug_build_box: CheckBox
 var _drag_layer: Control
 var _drag_rect := Rect2()
 var _inspector_timer := 0.0
@@ -151,10 +153,13 @@ func refresh_bar() -> void:
 	_draw_pile.set_state(g.deck.draw_pile.size(), null, offer)
 	_discard_pile.set_state(g.deck.discard_pile.size(), g.deck.discard_pile.back() if not g.deck.discard_pile.is_empty() else null)
 	_message.text = g.message if g.message_time_left > 0.0 else ""
+	# The debug boxes follow F2 / F3 too.
+	_debug_gold_box.set_pressed_no_signal(g.debug_infinite_gold)
+	_debug_build_box.set_pressed_no_signal(g.debug_infinite_build)
 	_clock.visible = g.phase == Game.Phase.BUILD
 	if _clock.visible:
 		var secs := ceili(g.build_time_left)
-		_clock.text = "Wave %d in %d:%02d" % [g.wave + 1, secs / 60, secs % 60]
+		_clock.text = "Wave %d in %d:%02d" % [g.wave + 1, secs / 60, secs % 60] if not g.debug_infinite_build 			else "Wave %d: press Space" % (g.wave + 1)
 		_hourglass.fraction = g.build_time_left / Balance.BUILD_PHASE_SECONDS
 		# Warms from parchment to amber to red as the wave nears.
 		var warn := Color("f2e6c8")
@@ -506,7 +511,11 @@ func _refresh_tile_bar() -> void:
 			_tile_action(ActionButton.Icon.RELEASE, "Release this land: it lies fallow, unowned.",
 				Balance.RELEASE_COST, Color.WHITE, g.release.bind(hex), g.can_release(hex))
 		else:
-			_tile_action(ActionButton.Icon.UPGRADE_CASTLE, "Upgrade the castle to level %d: more HP, harder arrows, more troops." % (castle.level + 1),
+			var castle_tip := "Upgrade the castle to level %d: more HP, harder arrows, more troops." % (castle.level + 1)
+			if castle.owner_id == HexMap.PLAYER and castle.level + 1 == Balance.CASTLE_MAX_LEVEL:
+				castle_tip += "
+Top level: you can hold %d more land." % Balance.CAP_PER_MAX_CASTLE
+			_tile_action(ActionButton.Icon.UPGRADE_CASTLE, castle_tip,
 				Balance.CASTLE_UPGRADE_COST, Color.WHITE, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
 	_tile_bar.visible = _tile_actions.get_child_count() > 0
 	_tile_bar.reset_size()
@@ -802,6 +811,16 @@ func _build_debug_panel() -> void:
 	v.add_child(overlay)
 	v.add_child(_button("Test layout", game.debug_test_layout))
 	v.add_child(_button("+200 gold", game.debug_add_gold))
+	_debug_gold_box = CheckBox.new()
+	_debug_gold_box.text = "Unlimited gold  [F2]"
+	_debug_gold_box.focus_mode = Control.FOCUS_NONE
+	_debug_gold_box.toggled.connect(game.set_debug_infinite_gold)
+	v.add_child(_debug_gold_box)
+	_debug_build_box = CheckBox.new()
+	_debug_build_box.text = "Unlimited build time  [F3]"
+	_debug_build_box.focus_mode = Control.FOCUS_NONE
+	_debug_build_box.toggled.connect(game.set_debug_infinite_build)
+	v.add_child(_debug_build_box)
 
 
 func _draw_drag() -> void:
