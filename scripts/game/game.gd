@@ -249,7 +249,7 @@ func _spawn_friendly(type: int, castle: Castle, origin: Vector2i) -> Unit:
 			"armorer":
 				u.max_hp *= Balance.ARMORER_HP_MULT
 				u.hp = u.max_hp
-	u.idle_offset = _idle_slot(castle)
+	u.idle_offset = idle_slot(castle)
 	u.position = castle.position + u.idle_offset
 	unit_layer.add_child(u)
 	units.append(u)
@@ -267,7 +267,7 @@ func spawn_enemy(type: int, pos: Vector2) -> Unit:
 
 ## Where a soldier waits at a castle: rings around it, skipping spots on mountains
 ## (big garrisons spill into neighbouring hexes).
-func _idle_slot(castle: Castle) -> Vector2:
+func idle_slot(castle: Castle) -> Vector2:
 	var i := units_at(castle).size()
 	for step in 64:
 		var n := i + step
@@ -396,7 +396,7 @@ func _on_castle_fallen(c: Castle) -> void:
 		notify("%s has fallen. Their land lies fallow." % lord.title())
 	else:
 		for u in units_at(c):
-			u.reassign(home_castle, _idle_slot(home_castle))
+			u.reassign(home_castle, idle_slot(home_castle))
 		notify("One of your castles has fallen")
 	state_changed.emit()
 
@@ -1338,7 +1338,7 @@ func _right_click(world: Vector2) -> void:
 		var moved := 0
 		for u in selected_units:
 			if u.owner_id == HexMap.PLAYER:
-				u.reassign(c, _idle_slot(c))
+				u.reassign(c, idle_slot(c))
 				moved += 1
 		if moved > 0:
 			notify("%d troops stationed at this castle" % moved)
