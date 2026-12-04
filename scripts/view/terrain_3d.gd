@@ -112,15 +112,33 @@ static func castle_tile_model(path: String) -> Node3D:
 	return node
 
 
-## The model file for a terrain and seed (it may not exist).
-static func tile_path(type: int, seed_value: int) -> String:
-	return "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), absi(seed_value) % VARIANTS + 1]
+## Decided (Dec 3): upgraded land changes the whole tile: farmland spreads over plains,
+## mines open in hills and mountains, villages grow in woods. One model per tile variant
+## and level: res://assets/models/level_tiles/<name>_NN_L.glb (L = 2 or 3), made from
+## the variant in art/<terrain>_tiles.blend with the same ground.
+const LEVEL_TILE_DIR := "res://assets/models/level_tiles/"
 
 
-## An instance of one of the terrain's tile models, chosen by `seed_value`; null if the
-## terrain has no models yet.
-static func tile_model(type: int, seed_value: int) -> Node3D:
-	var path := tile_path(type, seed_value)
+## The model file for a terrain, seed and land level (it may not exist). Levels above 1
+## use the upgraded tile when there is one.
+static func tile_path(type: int, seed_value: int, level := 1) -> String:
+	var variant := absi(seed_value) % VARIANTS + 1
+	if level >= 2:
+		var upgraded := "%s%s_%02d_%d.glb" % [LEVEL_TILE_DIR, MODEL_NAMES.get(type, ""), variant, mini(level, 3)]
+		if ResourceLoader.exists(upgraded):
+			return upgraded
+	return "%s%s_%02d.glb" % [MODEL_DIR, MODEL_NAMES.get(type, ""), variant]
+
+
+## Whether the terrain's tiles show land levels themselves (no level buildings needed).
+static func has_level_tiles(type: int, seed_value: int) -> bool:
+	return tile_path(type, seed_value, 2).begins_with(LEVEL_TILE_DIR)
+
+
+## An instance of one of the terrain's tile models, chosen by `seed_value` and land
+## `level`; null if the terrain has no models yet.
+static func tile_model(type: int, seed_value: int, level := 1) -> Node3D:
+	var path := tile_path(type, seed_value, level)
 	if not _scenes.has(path):
 		_scenes[path] = load(path) if ResourceLoader.exists(path) else null
 	var scene: PackedScene = _scenes[path]

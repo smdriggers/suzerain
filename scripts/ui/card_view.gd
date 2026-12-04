@@ -15,19 +15,9 @@ const KIND_LABELS := {
 	Card.Kind.CALAMITY: "Calamity",
 	Card.Kind.IMPROVEMENT: "Improvement",
 }
-const TRAIT_COLORS := {
-	"marshal": Color("8e3b3b"),
-	"castellan": Color("5a5f6b"),
-	"captain": Color("b0752a"),
-	"herald": Color("3b6e8e"),
-	"steward": Color("4d7a3d"),
-	"bishop": Color("6b4a8e"),
-	"banneret": Color("a8892f"),
-	"woodsman": Color("2f6b45"),
-	"sergeant": Color("6e5a45"),
-	"prospector": Color("7a7f87"),
-	"pathfinder": Color("3e8a86"),
-}
+## Each character's colour, by trait (every character has a different trait): the card
+## and the lord's banner share it (Balance.TRAIT_COLORS).
+const TRAIT_COLORS := Balance.TRAIT_COLORS
 
 var card: Card
 var hotkey := 0

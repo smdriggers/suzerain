@@ -18,6 +18,8 @@ var _dragging := false
 
 
 func _ready() -> void:
+	# You can still look around the map while the game is paused.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	fov = 40.0
 	near = 0.1
 	far = 200.0

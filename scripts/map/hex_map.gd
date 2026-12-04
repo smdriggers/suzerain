@@ -255,7 +255,7 @@ func _rebuild_hex(hex: Vector2i) -> void:
 	var has_castle := castle_hexes.has(hex)
 	var castle_tile := castle_tile_path(hex)
 	var model: Node3D = Terrain3D.castle_tile_model(castle_tile) if castle_tile != "" \
-		else Terrain3D.tile_model(_model_terrain(hex), hash(hex))
+		else Terrain3D.tile_model(_model_terrain(hex), hash(hex), level_of(hex))
 	if model != null and castle_tile != "":
 		# A tile with the castle built into its own ground (the Castle node draws the
 		# castle itself); its props were already cleared where the castle stands.
@@ -273,8 +273,9 @@ func _rebuild_hex(hex: Vector2i) -> void:
 			var used: Array = []
 			if improved.has(hex):
 				used.append(0)
-			for i in mini(level_of(hex), spots.size()) - 1:
-				used.append(i + 1)
+			if not Terrain3D.has_level_tiles(terrain, hash(hex)):
+				for i in mini(level_of(hex), spots.size()) - 1:
+					used.append(i + 1)
 			for i in used:
 				var p: Vector3 = spots[i]
 				var local := Vector3(p.x, 0, p.y).rotated(Vector3.UP, -model.rotation.y)
@@ -295,7 +296,7 @@ func _rebuild_hex(hex: Vector2i) -> void:
 	if tile_owner != NO_OWNER and owner_colors.has(tile_owner):
 		var ring := View3D.part(root, View3D.hex_ring(tile_r - 0.02, tile_r - 0.12), View3D.mat(owner_colors[tile_owner], true), Vector3(0, RING_HEIGHT, 0))
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if has_castle:
+	if has_castle or Terrain3D.has_level_tiles(_model_terrain(hex), hash(hex)):
 		return
 	# A building per level above 1, on the flattest spots after the improvement's.
 	var turn := float(absi(hash(hex)) % 360) * PI / 180.0
@@ -332,7 +333,7 @@ func castle_tile_path(hex: Vector2i) -> String:
 
 func _model_path(hex: Vector2i) -> String:
 	var castle_tile := castle_tile_path(hex)
-	return castle_tile if castle_tile != "" else Terrain3D.tile_path(_model_terrain(hex), hash(hex))
+	return castle_tile if castle_tile != "" else Terrain3D.tile_path(_model_terrain(hex), hash(hex), level_of(hex))
 
 
 ## Where a castle on this hex stands, in map pixels: the keep's spot on a castle tile
