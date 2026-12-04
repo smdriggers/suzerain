@@ -6,10 +6,19 @@ const DIRECTIONS := {"N": -90.0, "E": 0.0, "S": 90.0, "W": 180.0}
 const SECTOR_HALF_ANGLE := 35.0
 
 
-## Enemies in wave w: 2 + 2w + WAVE_GROWTH × w², rounded down. Small early waves while
-## land is still raising an army, then steep growth.
+## Enemies in wave w: 2 + 2w + WAVE_GROWTH × w², rounded down, up to LATE_WAVE_START
+## (small early waves while land is still raising an army, then steep growth); after
+## that, LATE_WAVE_EXTRA more per wave.
 static func size(wave: int) -> int:
-	return 2 + 2 * wave + int(Balance.WAVE_GROWTH * wave * wave)
+	var w := mini(wave, Balance.LATE_WAVE_START)
+	var n := 2 + 2 * w + int(Balance.WAVE_GROWTH * w * w)
+	return n + Balance.LATE_WAVE_EXTRA * maxi(0, wave - Balance.LATE_WAVE_START)
+
+
+## Enemy HP and damage multiplier in wave w: 1 up to LATE_WAVE_START, then
+## LATE_WAVE_TOUGHNESS more per wave (×1.76 at wave 50).
+static func toughness(wave: int) -> float:
+	return 1.0 + Balance.LATE_WAVE_TOUGHNESS * maxi(0, wave - Balance.LATE_WAVE_START)
 
 
 ## direction name -> Array of unit types.

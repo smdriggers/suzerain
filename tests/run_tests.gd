@@ -60,6 +60,15 @@ func _test_waves() -> void:
 		total += w1[d].size()
 	check(total == Waves.size(1), "wave 1 has its full size")
 	check(Waves.size(12) > Waves.size(1), "waves grow")
+	check(Waves.size(12) == 69 and Waves.size(13) == 72 and Waves.size(50) == 183, "after wave 12, each wave adds 3 enemies")
+	check(Waves.toughness(12) == 1.0 and is_equal_approx(Waves.toughness(50), 1.76), "after wave 12, enemies get 2% tougher per wave")
+	var late := Unit.new()
+	var fake := Game.new()
+	fake.wave = 50
+	late.setup(fake, Unit.Side.ENEMY, Balance.UnitType.LIGHT, -1, null, Color.WHITE)
+	check(is_equal_approx(late.max_hp, Balance.UNITS[Balance.UnitType.LIGHT]["hp"] * 1.76), "a wave 50 enemy has 1.76x HP")
+	late.free()
+	fake.free()
 	var w12 := Waves.composition(12)
 	check(w12.size() == 4, "wave 12 comes from four directions")
 	for d in w12:

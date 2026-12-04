@@ -4,7 +4,7 @@ extends CanvasLayer
 
 ## Space between cards in the hand.
 const HAND_GAP := 4
-const HELP_TEXT := """Survive 12 waves. You lose if your home castle falls.
+const HELP_TEXT := """Survive 50 waves. You lose if your home castle falls.
 
 EACH ROUND
 Build phase: the hourglass counts down. Play cards, spend gold, set up. Space starts the wave early.
