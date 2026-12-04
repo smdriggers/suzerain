@@ -1,6 +1,6 @@
 # Suzerain
 
-A tower defense game about feudal politics. You hold one castle in the middle of a fogged-in land. Explore outward with land cards, seat vassal lords to hold the frontier, and survive 12 waves of invaders.
+A tile defense game about feudal politics. You hold one castle in the middle of a fogged-in land. Explore outward with land cards, seat vassal lords to hold the frontier, and survive 12 waves of invaders.
 
 The catch: your vassals defend only their own land. A lord on the border takes the first blow and shields your heartland, but won't ride to your rescue. Who you seat where is your defense.
 
