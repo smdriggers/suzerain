@@ -256,6 +256,22 @@ const CHARACTERS := [
 	["Roland", "banneret"], ["Daffyd", "woodsman"], ["Douglass", "sergeant"],
 	["Frederick", "prospector"], ["Tristan", "pathfinder"],
 ]
+## Decided (Dec 3): a lord's banner matches their card. One colour per trait (every
+## character has their own trait); picked to stand apart from each other, from your blue,
+## and from the green land.
+const TRAIT_COLORS := {
+	"marshal": Color("9b2d2d"),     # Aldric: crimson
+	"castellan": Color("6d727d"),   # Brenna: stone grey
+	"captain": Color("c26a1f"),     # Cedric: orange
+	"herald": Color("4a3fa8"),      # Dunstan: indigo
+	"steward": Color("1f7a78"),     # Elowen: teal
+	"bishop": Color("7d3f9e"),      # Bishop Hugh: violet
+	"banneret": Color("b8962e"),    # Roland: gold
+	"woodsman": Color("7a4e26"),    # Daffyd: bark brown
+	"sergeant": Color("2f3238"),    # Douglass: charcoal
+	"prospector": Color("d8cfb0"),  # Frederick: snow white
+	"pathfinder": Color("b03a7a"),  # Tristan: magenta
+}
 ## Characters styled "Lady <name>" rather than "Lord <name>".
 const LADIES := ["Brenna", "Elowen"]
 

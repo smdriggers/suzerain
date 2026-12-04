@@ -48,7 +48,7 @@ Select a card and press **Delete** to discard it for free.
 - **Troops:** troops cost no gold. Each tile you own trains its own lights, heavies and knights, up to that tile's quota.
 - **Land limit:** you can own only a limited number of tiles yourself (more with extra castles). The rest of the land has to go to lords, which is what lords are for.
 - **Tile actions:** click a tile to claim it, grant it to a neighbouring lord, upgrade it, or build a castle.
-- **Upgrades:** upgrading land or a castle raises its gold and its troop quota.
+- **Upgrades:** upgrading land or a castle raises its gold and its troop quota. Upgraded land shows it: farmland spreads over plains, villages grow in woods, and mines open in hills and mountains.
 
 ### Troops in battle
 
@@ -66,11 +66,13 @@ Lights beat heavies, heavies beat knights, and knights beat lights. Each type al
 | **Delete** | Discard the selected card |
 | Click a tile | Inspect it: claim, grant, upgrade, build |
 | Click or drag | Select troops |
+| Double-click a soldier | Select every soldier of that kind on screen |
 | Right-click | Direct selected troops, or station them at your castle |
 | **X** | Cancel the selected troops' orders |
 | **Space** | Start the wave early |
-| **Esc** | Clear the selection |
-| **H** | Hide or show the help panel |
+| **P** | Pause |
+| **Esc** | Clear the selection, or open the menu (restart, new game, quit) |
+| **H** | How to play |
 | **WASD**, arrows, middle-drag | Pan the camera |
 | Mouse wheel | Zoom |
 | **M** | Mute sound |

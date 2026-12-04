@@ -1,39 +1,51 @@
 class_name Hud
 extends CanvasLayer
-## Placeholder UI, built in code: status bar, hand, inspector, end screen, debug panel.
+## The UI, built in code: status bar, hand, inspector, pause menu, end screen, debug panel.
 
 ## Space between cards in the hand.
 const HAND_GAP := 4
-const HELP_TEXT := """Click a card (or press 1-9), then click a hex to play it. Events that
-need no tile (Harvest, Crusade, Hoard) play as soon as you click them.
-Land: any open hex touching known land.
-Character (costs gold): an unowned tile seats a new lord; a lord's tile adds a
-retainer, who fights as a champion (lose the champion, lose the trait); one of
-your castles makes them your own champion, and the trait is yours.
-Events: play when you like (some even mid-wave). Calamities strike when drawn.
-Improvements: play on an owned tile; its owner pays.
-Each build phase, click the draw pile (or press C) for your 2 new cards;
-after those, more cost 5 gold. Free cards not taken are lost when the wave starts.
-Select a card and press Delete to discard it (free).
+const HELP_TEXT := """Survive 12 waves. You lose if your home castle falls.
 
-Troops come from land: every owned tile trains its own lights, heavies and
-knights each build phase, up to its quota. Click a tile to see its quota,
-claim it, or grant it to a neighbouring lord. Click your castle to upgrade it.
+EACH ROUND
+Build phase: the hourglass counts down. Play cards, spend gold, set up. Space starts the wave early.
+Wave: enemies march in from the map's edge on the nearest castle. Troops and castles fight back.
 
-Drag to select troops. In the build phase, right-click to post them somewhere;
-during a wave, right-click to direct them. Enemies wreck improvements they pass.
-Right-click one of your castles to station your troops there.
-X cancels orders. Space starts the wave. Esc clears selection. H hides this help.
-WASD / middle-drag to pan, mouse wheel to zoom. M mutes sound. F1 for debug tools."""
+CARDS
+Click a card (or press 1-9), then click a highlighted hex. Events that need no tile (Harvest, Crusade, Hoard) play as soon as you click them.
+Each build phase, click the draw pile (or press C) for your 2 free cards. More cost 5 gold each. You can hold 8.
+Select a card and press Delete to discard it for free.
+• Land: place it on any open hex touching land you know. Mountains block movement.
+• Character (costs gold): on an unowned tile they become a lord with a castle and their own troops; on a lord's tile they join as a champion and add their trait; on your own castle they become your champion.
+• Improvement: build on an owned tile; its owner pays.
+• Event: play when you like, some even mid-wave. Calamities strike the moment they're drawn.
+
+LAND, GOLD AND TROOPS
+Every tile you own gives gold each build phase and trains its own lights, heavies and knights up to its quota. Troops cost no gold.
+You can own only so many tiles yourself (more with extra castles); the rest goes to lords.
+Click a tile to claim it, grant it to a neighbouring lord, upgrade it or build a castle. Upgrading land or a castle raises its gold and the troops it trains.
+
+BATTLE
+Lights beat heavies, heavies beat knights, knights beat lights. Each fights better on its own terrain: lights in woods, heavies on hills, knights on plains.
+Your vassals defend only their own land. You can command their troops for a few seconds each wave.
+
+CONTROLS
+Click or drag: select troops. Double-click a soldier: select every soldier of that kind on screen.
+Right-click: direct the selected troops (posts them in the build phase). Right-click your castle: station them there. X cancels orders.
+Space: start the wave.  P: pause.  Esc: clear the selection, or open the menu.  H: this page.
+WASD, arrows or middle-drag: pan.  Mouse wheel: zoom.  M: mute.  F1: debug tools."""
 
 var game: Game
 
 var _status: Label
 var _start_button: Button
-var _help_button: Button
+var _pause_button: Button
 var _inspector_panel: PanelContainer
-## The help text is hidden (the panel still shows what you select).
-var _help_hidden := false
+## The pause screen: a dimmed, click-blocking layer with a panel that shows one of
+## the Overlay pages.
+enum Overlay { NONE, PAUSED, MENU, HOW_TO }
+var _overlay := Overlay.NONE
+var _overlay_layer: Control
+var _overlay_box: VBoxContainer
 var _message: Label
 ## The big countdown to the next wave, shown in the build phase.
 var _clock: Label
@@ -279,15 +291,102 @@ func _refresh_inspector() -> void:
 	elif g.has_selected_hex:
 		_inspect_hex(g.selected_hex)
 	else:
-		_inspector_title.text = "Suzerain"
-		_inspector_body.text = HELP_TEXT
-		_inspector_panel.visible = not _help_hidden
+		_inspector_panel.visible = false
 
 
-func toggle_help() -> void:
-	_help_hidden = not _help_hidden
-	_help_button.text = "Show help  [H]" if _help_hidden else "Hide help  [H]"
-	_refresh_inspector()
+# --- Pause and menu ----------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.is_pressed() and not event.is_echo()):
+		return
+	var key := (event as InputEventKey).keycode
+	if key == KEY_P and game.is_running():
+		toggle_pause()
+	elif key == KEY_H:
+		show_overlay(Overlay.NONE if _overlay == Overlay.HOW_TO else Overlay.HOW_TO)
+	elif key == KEY_ESCAPE:
+		if _overlay == Overlay.HOW_TO:
+			show_overlay(Overlay.MENU)
+		elif _overlay != Overlay.NONE:
+			show_overlay(Overlay.NONE)
+		elif _has_selection():
+			return  # the game clears it
+		else:
+			show_overlay(Overlay.MENU)
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _has_selection() -> bool:
+	return game.selected_card >= 0 or not game.selected_units.is_empty() or game.has_selected_hex
+
+
+func toggle_pause() -> void:
+	show_overlay(Overlay.NONE if _overlay != Overlay.NONE else Overlay.PAUSED)
+
+
+func is_paused() -> bool:
+	return _overlay != Overlay.NONE
+
+
+## Shows a pause page (the game is paused while any is up), or resumes with NONE.
+func show_overlay(page: int) -> void:
+	_overlay = page
+	get_tree().paused = page != Overlay.NONE
+	_overlay_layer.visible = page != Overlay.NONE
+	_pause_button.text = "Resume  [P]" if page != Overlay.NONE else "Pause  [P]"
+	_clear(_overlay_box)
+	match page:
+		Overlay.PAUSED:
+			_overlay_title("Paused")
+			_overlay_button("Resume  [P]", show_overlay.bind(Overlay.NONE))
+			_overlay_button("Menu  [Esc]", show_overlay.bind(Overlay.MENU))
+		Overlay.MENU:
+			_overlay_title("Suzerain")
+			if game.is_running():
+				_overlay_button("Resume", show_overlay.bind(Overlay.NONE))
+			_overlay_button("How to play  [H]", show_overlay.bind(Overlay.HOW_TO))
+			_overlay_button("Restart this game", _restart.bind(true))
+			_overlay_button("New game", _restart.bind(false))
+			_overlay_button("Quit to desktop", func(): get_tree().quit())
+		Overlay.HOW_TO:
+			_overlay_title("How to play")
+			var scroll := ScrollContainer.new()
+			scroll.custom_minimum_size = Vector2(640, 420)
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			var text := Label.new()
+			text.text = HELP_TEXT
+			text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			text.custom_minimum_size = Vector2(620, 0)
+			scroll.add_child(text)
+			# A dark inset so the text reads cleanly over the wood grain.
+			var inset := PanelContainer.new()
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0.1, 0.06, 0.03, 0.72)
+			sb.set_corner_radius_all(3)
+			sb.set_content_margin_all(12)
+			inset.add_theme_stylebox_override("panel", sb)
+			inset.add_child(scroll)
+			_overlay_box.add_child(inset)
+			_overlay_button("Back", show_overlay.bind(Overlay.MENU))
+
+
+func _overlay_title(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 30)
+	l.add_theme_constant_override("outline_size", 6)
+	_overlay_box.add_child(l)
+
+
+func _overlay_button(text: String, callback: Callable) -> void:
+	var b := _button(text, callback)
+	b.custom_minimum_size = Vector2(260, 40)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.add_theme_font_size_override("font_size", 18)
+	_overlay_box.add_child(b)
 
 
 func _inspect_units() -> void:
@@ -502,20 +601,27 @@ func _add_action(text: String, callback: Callable, enabled: bool) -> void:
 # --- Construction ------------------------------------------------------------
 
 func _build() -> void:
+	# The HUD keeps running while the game is paused, so the menu works.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().root.theme = WoodBox.make_theme()
 	# Status bar
 	var top := _panel()
-	_anchor(top, 0, 0, 1, 0, 0, 0, 0, 40)
+	(top.get_theme_stylebox("panel") as WoodBox).nails = false
+	top.get_theme_stylebox("panel").set_content_margin_all(6)
+	_anchor(top, 0, 0, 1, 0, 0, 0, 0, 44)
 	add_child(top)
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
 	top.add_child(row)
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_status)
-	_help_button = _button("Hide help  [H]", toggle_help)
-	row.add_child(_help_button)
 	_start_button = _button("Start wave  [Space]", game.start_wave)
 	row.add_child(_start_button)
+	_pause_button = _button("Pause  [P]", toggle_pause)
+	row.add_child(_pause_button)
+	row.add_child(_button("Menu  [Esc]", show_overlay.bind(Overlay.MENU)))
 
 	# Transient message
 	_message = Label.new()
@@ -535,6 +641,7 @@ func _build() -> void:
 	_clock.add_theme_constant_override("outline_size", 8)
 	add_child(_clock)
 	_hourglass = Hourglass.new()
+	_hourglass.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_anchor(_hourglass, 0.5, 0, 0.5, 0, -26, 46, 26, 122)
 	_hourglass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hourglass)
@@ -601,12 +708,40 @@ func _build() -> void:
 	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_end_label.add_theme_font_size_override("font_size", 26)
 	ev.add_child(_end_label)
-	ev.add_child(_button("Play again", _restart))
+	var end_row := HBoxContainer.new()
+	end_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	end_row.add_theme_constant_override("separation", 8)
+	ev.add_child(end_row)
+	end_row.add_child(_button("New game", _restart.bind(false)))
+	end_row.add_child(_button("Try this game again", _restart.bind(true)))
+	end_row.add_child(_button("Quit", func(): get_tree().quit()))
+
+	# Pause screen and menu: dims the game and blocks clicks while up.
+	_overlay_layer = Control.new()
+	_anchor(_overlay_layer, 0, 0, 1, 1, 0, 0, 0, 0)
+	_overlay_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay_layer.visible = false
+	add_child(_overlay_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	_anchor(dim, 0, 0, 1, 1, 0, 0, 0, 0)
+	_overlay_layer.add_child(dim)
+	var center := CenterContainer.new()
+	_anchor(center, 0, 0, 1, 1, 0, 0, 0, 0)
+	_overlay_layer.add_child(center)
+	var menu_panel := _panel()
+	menu_panel.get_theme_stylebox("panel").set_content_margin_all(22)
+	center.add_child(menu_panel)
+	_overlay_box = VBoxContainer.new()
+	_overlay_box.add_theme_constant_override("separation", 10)
+	menu_panel.add_child(_overlay_box)
 
 	_build_debug_panel()
 
 	_tile_bar = _panel()
-	(_tile_bar.get_theme_stylebox("panel") as StyleBoxFlat).set_content_margin_all(5)
+	var bar_box := _tile_bar.get_theme_stylebox("panel") as WoodBox
+	bar_box.set_content_margin_all(6)
+	bar_box.nails = false
 	_tile_bar.visible = false
 	add_child(_tile_bar)
 	_tile_actions = HBoxContainer.new()
@@ -667,18 +802,17 @@ func _draw_drag() -> void:
 		_drag_layer.draw_rect(_drag_rect, Color(1, 1, 1, 0.7), false, 1.0)
 
 
-func _restart() -> void:
+## Starts over: the same game again (`same_seed`) or a freshly dealt one.
+func _restart(same_seed: bool) -> void:
 	Engine.time_scale = 1.0
+	get_tree().paused = false
+	Game.replay_next = same_seed
 	get_tree().reload_current_scene()
 
 
 func _panel() -> PanelContainer:
 	var p := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.11, 0.12, 0.15, 0.94)
-	sb.set_content_margin_all(8)
-	sb.set_corner_radius_all(4)
-	p.add_theme_stylebox_override("panel", sb)
+	p.add_theme_stylebox_override("panel", WoodBox.new())
 	return p
 
 

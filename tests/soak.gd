@@ -155,6 +155,8 @@ func _play_build_phase(game: Game) -> void:
 			for h in HexCoord.in_radius(HexMap.HOME, Balance.MAP_RADIUS):
 				if game.card_valid_at(i, h):
 					game.play_card(i, h)
+					if not game.hoard_choices.is_empty():
+						game.take_hoard(game.hoard_choices[0])
 					played = true
 					break
 			if played:

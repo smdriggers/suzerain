@@ -629,6 +629,27 @@ func _test_game() -> void:
 	check(mine_units[0].post == Vector2.INF, "X sends posted troops home")
 	game._set_selected_units([])
 
+	# --- Double-click picks every soldier of one kind and owner
+	var dc_first: Unit = game.units_of(HexMap.PLAYER)[0]
+	game.select_same_kind(dc_first)
+	var dc_same := game.selected_units.has(dc_first)
+	for u in game.selected_units:
+		dc_same = dc_same and u.type == dc_first.type and u.owner_id == dc_first.owner_id
+	check(dc_same, "double-click selects soldiers of the same kind and owner")
+	game._set_selected_units([])
+
+	# --- Pause and menu
+	var pause_time := game.build_time_left
+	game.hud.toggle_pause()
+	check(paused and game.hud.is_paused(), "P pauses the game")
+	for i in 10:
+		await process_frame
+	check(is_equal_approx(game.build_time_left, pause_time), "the build timer stops while paused")
+	game.hud.show_overlay(Hud.Overlay.MENU)
+	check(paused, "the menu keeps the game paused")
+	game.hud.show_overlay(Hud.Overlay.NONE)
+	check(not paused and not game.hud.is_paused(), "resume unpauses")
+
 	# --- A real wave
 	lord.defiant = true
 	game.start_wave()

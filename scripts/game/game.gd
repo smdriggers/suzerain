@@ -62,15 +62,27 @@ var _fx_layer: Node3D
 var message := ""
 var message_time_left := 0.0
 
+## The seed this game was dealt from. Restart replays it (same deck order and map
+## luck); New game rolls a fresh one.
+static var run_seed := 0
+## Set before reloading the scene to replay `run_seed` instead of rolling a new one.
+static var replay_next := false
+
 var _spawn_queue: Array = []
 ## Seconds since the wave began (spawn entries come due by their "at").
 var _wave_clock := 0.0
 var _mouse_down := false
+## The current left press is the second of a double-click.
+var _double_click := false
 var _dragging := false
 var _drag_start := Vector2.ZERO
 
 
 func _ready() -> void:
+	if not replay_next:
+		run_seed = randi()
+	replay_next = false
+	seed(run_seed)
 	sfx = Sfx.new()
 	add_child(sfx)
 	_fx_layer = Node3D.new()
@@ -987,7 +999,9 @@ func _create_lord(card: Card, hex: Vector2i) -> Lord:
 	next_lord_id += 1
 	lord.lord_name = card.character_name
 	lord.trait_id = card.trait_id
-	lord.color = LORD_COLORS[(lord.id - 1) % LORD_COLORS.size()]
+	# The lord's banner is their card's colour (the crest's shade of it).
+	lord.color = (Balance.TRAIT_COLORS[card.trait_id] as Color).lightened(0.15) if Balance.TRAIT_COLORS.has(card.trait_id) \
+		else LORD_COLORS[(lord.id - 1) % LORD_COLORS.size()]
 	lord.gold = Balance.LORD_START_GOLD
 	lords[lord.id] = lord
 	hex_map.owner_colors[lord.id] = lord.color
@@ -1252,6 +1266,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_mouse_down = true
 				_dragging = false
+				_double_click = mb.double_click
 				_drag_start = mb.position
 			elif _mouse_down:
 				_mouse_down = false
@@ -1259,6 +1274,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_dragging = false
 					_box_select(Rect2(_drag_start, mb.position - _drag_start).abs())
 					hud.set_drag_rect(Rect2())
+				elif _double_click and selected_card < 0 and _friendly_at(mb.position) != null:
+					select_same_kind(_friendly_at(mb.position))
 				else:
 					_left_click(mb.position)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
@@ -1285,8 +1302,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			discard_card(selected_card)
 		elif key == KEY_C:
 			buy_draw()
-		elif key == KEY_H:
-			hud.toggle_help()
 		elif key == KEY_M:
 			notify("Sound off" if sfx.toggle_mute() else "Sound on")
 		elif key == KEY_F1:
@@ -1405,6 +1420,16 @@ func _friendly_at(screen: Vector2) -> Unit:
 
 func _pick_height(u: Unit) -> float:
 	return PICK_HEIGHT + (0.0 if is_nan(u.ground_y) else u.ground_y)
+
+
+## Double-click: every soldier on screen of the same type and owner as `u`.
+func select_same_kind(u: Unit) -> void:
+	var picked: Array[Unit] = []
+	for o in units:
+		if o.side == Unit.Side.FRIENDLY and o.alive and o.type == u.type and o.owner_id == u.owner_id \
+				and (o == u or camera.is_visible_point(o.position, _pick_height(o))):
+			picked.append(o)
+	_set_selected_units(picked)
 
 
 func _box_select(screen_rect: Rect2) -> void:

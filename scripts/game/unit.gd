@@ -404,10 +404,10 @@ const MODEL_PATHS := {
 }
 ## Top of each model's head (helmet, plume or crown), in world units.
 const MODEL_TOPS := {
-	Balance.UnitType.LIGHT: 0.53,
-	Balance.UnitType.HEAVY: 0.57,
-	Balance.UnitType.KNIGHT: 0.83,
-	Balance.UnitType.CHAMPION: 0.82,
+	Balance.UnitType.LIGHT: 0.52,
+	Balance.UnitType.HEAVY: 0.58,
+	Balance.UnitType.KNIGHT: 0.78,
+	Balance.UnitType.CHAMPION: 0.83,
 }
 
 static var _scenes: Dictionary = {}
