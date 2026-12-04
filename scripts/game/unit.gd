@@ -361,7 +361,8 @@ func _drop_blocked_goals() -> void:
 		clear_order()
 	if post != Vector2.INF and not map.is_passable_at(post):
 		post = Vector2.INF
-	if side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive 			and not map.is_passable_at(home_castle.position + idle_offset):
+	if side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive \
+			and not map.is_passable_at(home_castle.position + idle_offset):
 		idle_offset = game.idle_slot(home_castle)
 
 
