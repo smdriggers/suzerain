@@ -56,6 +56,12 @@ var selected_hex := Vector2i.ZERO
 var has_selected_hex := false
 var selected_units: Array[Unit] = []
 var debug_overlay := false
+## Debug: gold never runs out (F2). Your real gold is kept and given back when it's off.
+var debug_infinite_gold := false
+## Debug: the build phase never ends on its own (F3); start the wave with Space.
+var debug_infinite_build := false
+const DEBUG_GOLD := 99999
+var _gold_before_debug := 0
 var sfx: Sfx
 var _fx_layer: Node3D
 
@@ -105,9 +111,13 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	message_time_left -= delta
 	_update_hover()
+	if debug_infinite_gold and money < DEBUG_GOLD:
+		money = DEBUG_GOLD
+		state_changed.emit()
 	match phase:
 		Phase.BUILD:
-			build_time_left -= delta
+			if not debug_infinite_build:
+				build_time_left -= delta
 			if build_time_left <= 0.0:
 				start_wave()
 		Phase.WAVE:
@@ -604,7 +614,11 @@ func player_tile_count() -> int:
 
 
 func player_tile_cap() -> int:
-	return Balance.PLAYER_TILE_CAP + Balance.CAP_PER_EXTRA_CASTLE * maxi(0, player_castles().size() - 1)
+	var top := 0
+	for c in player_castles():
+		if c.level >= Balance.CASTLE_MAX_LEVEL:
+			top += 1
+	return Balance.PLAYER_TILE_CAP + Balance.CAP_PER_EXTRA_CASTLE * maxi(0, player_castles().size() - 1) 		+ Balance.CAP_PER_MAX_CASTLE * top
 
 
 # --- Cards -------------------------------------------------------------------
@@ -1306,6 +1320,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			notify("Sound off" if sfx.toggle_mute() else "Sound on")
 		elif key == KEY_F1:
 			hud.toggle_debug()
+		elif key == KEY_F2:
+			set_debug_infinite_gold(not debug_infinite_gold)
+		elif key == KEY_F3:
+			set_debug_infinite_build(not debug_infinite_build)
 		elif key >= KEY_1 and key <= KEY_9:
 			select_card(key - KEY_1)
 
@@ -1491,6 +1509,29 @@ func debug_spawn(dir_name: String, type: int, count: int) -> void:
 		return
 	for i in count:
 		spawn_enemy(type, Waves.spawn_point(edges, hex_map))
+
+
+func set_debug_infinite_gold(on: bool) -> void:
+	if on == debug_infinite_gold:
+		return
+	debug_infinite_gold = on
+	if on:
+		_gold_before_debug = money
+		money = DEBUG_GOLD
+	else:
+		money = _gold_before_debug
+	notify("Debug: unlimited gold %s" % ("on" if on else "off"))
+	state_changed.emit()
+
+
+func set_debug_infinite_build(on: bool) -> void:
+	if on == debug_infinite_build:
+		return
+	debug_infinite_build = on
+	if on:
+		build_time_left = Balance.BUILD_PHASE_SECONDS
+	notify("Debug: unlimited build time %s" % ("on" if on else "off"))
+	state_changed.emit()
 
 
 func debug_add_gold() -> void:

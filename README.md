@@ -46,7 +46,7 @@ Select a card and press **Delete** to discard it for free.
 
 - **Gold:** every tile you own gives you gold each build phase.
 - **Troops:** troops cost no gold. Each tile you own trains its own lights, heavies and knights, up to that tile's quota.
-- **Land limit:** you can own only a limited number of tiles yourself (more with extra castles). The rest of the land has to go to lords, which is what lords are for.
+- **Land limit:** you can own only a limited number of tiles yourself (more with extra castles, and more again for each castle you upgrade to the top level). The rest of the land has to go to lords, which is what lords are for.
 - **Tile actions:** click a tile to claim it, grant it to a neighbouring lord, upgrade it, or build a castle.
 - **Upgrades:** upgrading land or a castle raises its gold and its troop quota. Upgraded land shows it: farmland spreads over plains, villages grow in woods, and mines open in hills and mountains.
 

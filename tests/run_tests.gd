@@ -86,8 +86,13 @@ func _test_deck() -> void:
 	check(none.is_empty() and deck.hand.size() == 1 and deck.hand[0].kind != Card.Kind.CALAMITY, "opening draws skip calamities")
 	# Later, a calamity is resolved, not held.
 	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
+	var top_calamity: Card = deck.draw_pile.back()
 	var drawn := deck.draw(1)
-	check(drawn.size() == 1 and deck.hand.size() == 2 and deck.discard_pile.has(drawn[0]), "drawn calamities go to the discard pile for resolving, and don't use up the draw")
+	# More calamities may lie under it in the shuffled deck; every one drawn is resolved.
+	var all_resolved := drawn.has(top_calamity)
+	for c in drawn:
+		all_resolved = all_resolved and c.kind == Card.Kind.CALAMITY and deck.discard_pile.has(c)
+	check(all_resolved and deck.hand.size() == 2, "drawn calamities go to the discard pile for resolving, and don't use up the draw")
 	deck.draw_pile.append(Card.of_kind(Card.Kind.CALAMITY, "desertion"))
 	deck.fill()
 	check(deck.hand.size() == deck.hand_limit, "fill draws up to the hand limit")
@@ -168,6 +173,13 @@ func _test_game() -> void:
 	for h in HexCoord.in_radius(HexMap.HOME, 2):
 		game.claim(h)
 	check(game.player_tile_count() == game.player_tile_cap(), "claiming stops at the cap")
+	var cap_before := game.player_tile_cap()
+	var home_level := game.home_castle.level
+	game.home_castle.level = Balance.CASTLE_MAX_LEVEL - 1
+	check(game.player_tile_cap() == cap_before, "a castle below the top level holds no extra land")
+	game.home_castle.level = Balance.CASTLE_MAX_LEVEL
+	check(game.player_tile_cap() == cap_before + Balance.CAP_PER_MAX_CASTLE, "a top-level castle lets you hold more land")
+	game.home_castle.level = home_level
 
 	# --- Lords
 	var lord_hex := Vector2i.ZERO
@@ -637,6 +649,21 @@ func _test_game() -> void:
 		dc_same = dc_same and u.type == dc_first.type and u.owner_id == dc_first.owner_id
 	check(dc_same, "double-click selects soldiers of the same kind and owner")
 	game._set_selected_units([])
+
+	# --- Debug: unlimited gold and build time
+	var dbg_gold := game.money
+	game.set_debug_infinite_gold(true)
+	game.money -= 500
+	await process_frame
+	check(game.money >= Game.DEBUG_GOLD, "unlimited gold tops itself back up")
+	game.set_debug_infinite_gold(false)
+	check(game.money == dbg_gold, "turning unlimited gold off gives back your real gold")
+	game.set_debug_infinite_build(true)
+	var dbg_time := game.build_time_left
+	for i in 30:
+		await process_frame
+	check(game.build_time_left == dbg_time and game.phase == Game.Phase.BUILD, "unlimited build time stops the clock")
+	game.set_debug_infinite_build(false)
 
 	# --- Pause and menu
 	var pause_time := game.build_time_left

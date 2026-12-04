@@ -115,6 +115,9 @@ const DRAW_COST := 5
 ## OPEN: ownership cap growth. Placeholder: base cap, +N per extra player castle.
 const PLAYER_TILE_CAP := 9
 const CAP_PER_EXTRA_CASTLE := 3
+## Decided (Dec 3): each of your castles at the top level (home included) lets you hold
+## this many more tiles. Lords have no land limit, so it only matters for yours.
+const CAP_PER_MAX_CASTLE := 3
 
 const HOME_CASTLE_HP := 400.0
 const CASTLE_HP := 200.0
