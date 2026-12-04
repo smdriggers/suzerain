@@ -389,7 +389,13 @@ const LUMBER_CAMP_GOLD := 5
 const EVENT_CARD_COST := 0
 
 # --- Waves -------------------------------------------------------------------
-const WAVE_COUNT := 12
+## Decided (Dec 3): 50 waves (was 12). Waves 1-12 are unchanged; after that each wave
+## adds LATE_WAVE_EXTRA enemies and makes enemies LATE_WAVE_TOUGHNESS tougher (HP and
+## damage), instead of the size formula's steep growth (852 enemies by wave 50).
+const WAVE_COUNT := 50
+const LATE_WAVE_START := 12
+const LATE_WAVE_EXTRA := 3
+const LATE_WAVE_TOUGHNESS := 0.02
 const BUILD_PHASE_SECONDS := 45.0
 ## Placeholder: how steeply waves grow (enemies = 2 + 2w + WAVE_GROWTH·w²). Was 1/24
 ## when armies were bought with gold; retuned for land-raised armies.

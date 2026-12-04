@@ -1,5 +1,5 @@
 extends SceneTree
-## Soak test: a naive bot plays all 12 waves. Catches runtime errors and gives a rough balance read.
+## Soak test: a naive bot plays all 50 waves. Catches runtime errors and gives a rough balance read.
 ##   godot --headless --path . --fixed-fps 60 --script res://tests/soak.gd
 
 

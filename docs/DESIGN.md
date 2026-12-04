@@ -4,7 +4,7 @@ Living document. **Decided** items are settled for the prototype; **Open** items
 
 ## Pitch
 
-A tower defense game built on feudal politics. Your home castle sits on a hex in the middle of fog of war. Each turn you draw land and character cards: land explores the map outward, characters become lords who own that land and defend it with their own troops. Survive 12 enemy waves.
+A tile defense game built on feudal politics. Your home castle sits on a hex in the middle of fog of war. Each turn you draw land and character cards: land explores the map outward, characters become lords who own that land and defend it with their own troops. Survive 50 enemy waves.
 
 The core tension: lords on the frontier are buffer states. Enemies march on the *nearest* castle, and vassal troops only defend their own lord's territory — so who you seat where is your defensive layout.
 
@@ -12,7 +12,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 
 1. **Build phase** — timed. Play cards, spend money. Skippable if you finish early; never extendable.
 2. **Wave** — real-time. Enemies spawn at the map edge and march on castles. Troops fight.
-3. Repeat. Win by surviving wave 12. Lose if the home castle falls.
+3. Repeat. Win by surviving wave 50 (was 12; decided Dec 3). Lose if the home castle falls.
 
 ## Map
 
@@ -155,7 +155,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | **Siege is slow** | Soldiers deal half damage to castles. |
 | **Attacking reveals** | An enemy that strikes is spotted for 2s even in fog — otherwise enemies could grind a castle down from an adjacent fog hex, unseen and unanswered. |
 | Unreachable castles | If mountains wall off every castle, enemies give up and leave the field (so a wave can always end). |
-| Wave sizes | Enemies in wave w: 2 + 2w + ⌊0.3·w²⌋ (4 at wave 1, 24 at wave 6, 69 at wave 12), one spawn every 0.15 s. Retuned for land-raised armies: a scripted smart bot wins about half its runs; a naive one falls around wave 8. Type mix unchanged. |
+| Wave sizes | Enemies in wave w: 2 + 2w + ⌊0.3·w²⌋ (4 at wave 1, 24 at wave 6, 69 at wave 12), one spawn every 0.15 s. Decided (Dec 3): after wave 12, +3 enemies per wave and enemies 2% tougher (HP and damage) per wave: 93 at ×1.16 by wave 20, 123 at ×1.36 by wave 30, 183 at ×1.76 by wave 50. Retuned for land-raised armies: a scripted smart bot wins about half its runs; a naive one falls around wave 8. Type mix unchanged. |
 
 ## Tech
 
@@ -165,7 +165,7 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 - Movement: units move freely in continuous space. When a straight line is blocked by mountains they route via `AStar2D` over hex centers, skipping ahead whenever a straight shortcut is clear. (Simpler and easier to test than a baked navigation mesh; revisit if movement looks wrong.)
 - Crowding: simple separation push between units, not `NavigationAgent2D` avoidance.
 - "Don't path through a soldier" approximation: a target is blocked if another soldier sits on the straight line to it. If every candidate is blocked, take the nearest anyway.
-- Tests: `tests/run_tests.gd` (unit + integration), `tests/soak.gd` (a bot plays 12 waves), `tests/screenshot.gd` (renders a frame). Commands in the README.
+- Tests: `tests/run_tests.gd` (unit + integration), `tests/soak.gd` (a bot plays up to 50 waves), `tests/screenshot.gd` (renders a frame). Commands in the README.
 
 ## Prototype plan
 

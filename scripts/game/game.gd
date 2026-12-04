@@ -64,6 +64,7 @@ const DEBUG_GOLD := 99999
 var _gold_before_debug := 0
 var sfx: Sfx
 var _fx_layer: Node3D
+const MAX_FX := 40
 
 var message := ""
 var message_time_left := 0.0
@@ -75,6 +76,14 @@ static var run_seed := 0
 static var replay_next := false
 
 var _spawn_queue: Array = []
+## Living soldiers bucketed into GRID_CELL-px squares, so crowd checks only look at
+## soldiers nearby. Rebuilt at most once per physics tick (see _refresh_unit_grid).
+## At least two soldier radii, so overlapping soldiers are in the same or touching cells.
+const GRID_CELL := 20.0
+const SEPARATE_OFFSETS: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]
+var _grid: Dictionary = {}
+var _live_enemies: Array = []
+var _grid_tick := -1
 ## Seconds since the wave began (spawn entries come due by their "at").
 var _wave_clock := 0.0
 var _mouse_down := false
@@ -85,6 +94,8 @@ var _drag_start := Vector2.ZERO
 
 
 func _ready() -> void:
+	# Runs after every soldier has moved (see _physics_process).
+	process_physics_priority = 100
 	if not replay_next:
 		run_seed = randi()
 	replay_next = false
@@ -130,7 +141,15 @@ func _process(delta: float) -> void:
 				_end_wave()
 
 
+func _physics_process(_delta: float) -> void:
+	if is_running():
+		_separate_units()
+
+
 func spawn_fx(kind: int, pos: Vector2, color: Color) -> void:
+	# In a big brawl, skip sparks rather than pile up hundreds of effects.
+	if kind == Fx.Kind.SPARK and _fx_layer.get_child_count() > MAX_FX:
+		return
 	var fx := Fx.new()
 	fx.kind = kind
 	fx.color = color
@@ -223,6 +242,101 @@ func enemies() -> Array:
 	return out
 
 
+## Living enemies as of this physics tick (shared; don't modify).
+func live_enemies() -> Array:
+	_refresh_unit_grid()
+	return _live_enemies
+
+
+## Living soldiers of either side within `radius` of `pos` (plus some a little beyond:
+## callers check the exact distance).
+func units_near(pos: Vector2, radius: float) -> Array:
+	_refresh_unit_grid()
+	var out: Array = []
+	var c := _grid_cell(pos)
+	var r := ceili(radius / GRID_CELL)
+	for dx in range(-r, r + 1):
+		for dy in range(-r, r + 1):
+			var cell = _grid.get(c + Vector2i(dx, dy))
+			if cell != null:
+				out.append_array(cell)
+	return out
+
+
+## Living soldiers within about `pad` of the segment a-b.
+func units_near_segment(a: Vector2, b: Vector2, pad: float) -> Array:
+	_refresh_unit_grid()
+	var seen: Dictionary = {}
+	var out: Array = []
+	var r := ceili(pad / GRID_CELL)
+	var steps := maxi(1, ceili(a.distance_to(b) / GRID_CELL))
+	for i in steps + 1:
+		var c := _grid_cell(a.lerp(b, float(i) / steps))
+		for dx in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				var k := c + Vector2i(dx, dy)
+				if seen.has(k):
+					continue
+				seen[k] = true
+				var cell = _grid.get(k)
+				if cell != null:
+					out.append_array(cell)
+	return out
+
+
+## Pushes overlapping soldiers apart, once per tick after they've all moved. Each pair
+## is looked at once: a cell against itself and half its neighbours.
+func _separate_units() -> void:
+	_grid_tick = -1
+	_refresh_unit_grid()
+	var min_d := Balance.UNIT_RADIUS * 2.0
+	for k: Vector2i in _grid:
+		var cell: Array = _grid[k]
+		for off in SEPARATE_OFFSETS:
+			var other = cell if off == Vector2i.ZERO else _grid.get(k + off)
+			if other == null:
+				continue
+			for i in cell.size():
+				var a: Unit = cell[i]
+				for j in range(i + 1 if off == Vector2i.ZERO else 0, other.size()):
+					var b: Unit = other[j]
+					var d := a.position - b.position
+					var l := d.length()
+					if l >= min_d:
+						continue
+					var away := d / l if l > 0.01 else Vector2.RIGHT.rotated(randf() * TAU)
+					var push := away * (min_d - l) * 0.5
+					if hex_map.is_passable_at(a.position + push):
+						a.position += push
+					if hex_map.is_passable_at(b.position - push):
+						b.position -= push
+	_grid_tick = -1
+
+
+func _grid_cell(p: Vector2) -> Vector2i:
+	return Vector2i(floori(p.x / GRID_CELL), floori(p.y / GRID_CELL))
+
+
+func _refresh_unit_grid() -> void:
+	var tick := Engine.get_physics_frames()
+	if tick == _grid_tick:
+		return
+	_grid_tick = tick
+	_grid.clear()
+	_live_enemies.clear()
+	for u in units:
+		if not u.alive:
+			continue
+		if u.side == Unit.Side.ENEMY:
+			_live_enemies.append(u)
+		var k := _grid_cell(u.position)
+		var cell = _grid.get(k)
+		if cell == null:
+			_grid[k] = [u]
+		else:
+			cell.append(u)
+
+
 func friendlies() -> Array:
 	var out: Array = []
 	for u in units:
@@ -263,6 +377,7 @@ func _spawn_friendly(type: int, castle: Castle, origin: Vector2i) -> Unit:
 	u.position = castle.position + u.idle_offset
 	unit_layer.add_child(u)
 	units.append(u)
+	_grid_tick = -1
 	return u
 
 
@@ -272,6 +387,7 @@ func spawn_enemy(type: int, pos: Vector2) -> Unit:
 	u.position = pos
 	unit_layer.add_child(u)
 	units.append(u)
+	_grid_tick = -1
 	return u
 
 
