@@ -22,7 +22,7 @@ Survive all 12 waves. You lose if your **home castle** (the one in the middle) f
 
 ### Each round
 
-1. **Build phase (45 seconds).** An hourglass at the top counts down. Play cards, spend gold, and set up your defenses. Press **Space** to start the wave early.
+1. **Build phase (60 seconds).** An hourglass at the top counts down. Play cards, spend gold, and set up your defenses. Press **Space** to start the wave early.
 2. **Wave.** Enemies march in from the map's edge, from one to four directions, and head for the nearest castle. Your troops and castles fight back.
 
 ### Cards
