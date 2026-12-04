@@ -60,6 +60,8 @@ var _choice_panel: PanelContainer
 var _choice_row: HBoxContainer
 var _shown_choices: Array[Card] = []
 var _end_label: Label
+## Under the end title: on defeat, the wave you fell on.
+var _end_detail: Label
 var _debug_panel: PanelContainer
 var _debug_type: OptionButton
 var _drag_layer: Control
@@ -176,6 +178,8 @@ func toggle_debug() -> void:
 
 func show_end(won: bool) -> void:
 	_end_label.text = "Victory! The realm endures." if won else "Your castle has fallen."
+	# Decided (Dec 3): defeat says which wave you fell on.
+	_end_detail.text = "All %d waves survived" % Balance.WAVE_COUNT if won 		else "You fell on wave %d of %d" % [game.wave, Balance.WAVE_COUNT]
 	_end_panel.visible = true
 
 
@@ -698,7 +702,7 @@ func _build() -> void:
 
 	# End screen
 	_end_panel = _panel()
-	_anchor(_end_panel, 0.5, 0.5, 0.5, 0.5, -200, -70, 200, 70)
+	_anchor(_end_panel, 0.5, 0.5, 0.5, 0.5, -200, -85, 200, 85)
 	_end_panel.visible = false
 	add_child(_end_panel)
 	var ev := VBoxContainer.new()
@@ -708,6 +712,10 @@ func _build() -> void:
 	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_end_label.add_theme_font_size_override("font_size", 26)
 	ev.add_child(_end_label)
+	_end_detail = Label.new()
+	_end_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_detail.add_theme_font_size_override("font_size", 18)
+	ev.add_child(_end_detail)
 	var end_row := HBoxContainer.new()
 	end_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	end_row.add_theme_constant_override("separation", 8)

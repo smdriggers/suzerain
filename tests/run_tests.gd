@@ -697,6 +697,8 @@ func _test_game() -> void:
 	# --- Home castle falls -> defeat
 	game.home_castle.take_damage(99999.0)
 	check(game.phase == Game.Phase.LOST, "losing the home castle loses the game")
+	check(game.hud._end_detail.text == "You fell on wave %d of %d" % [game.wave, Balance.WAVE_COUNT],
+		"the defeat screen names the wave you fell on")
 
 	game.queue_free()
 	await process_frame
