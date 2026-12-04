@@ -53,7 +53,9 @@ func _physics_process(delta: float) -> void:
 		return
 	var best: Unit = null
 	var best_d := Balance.CASTLE_ATTACK_RANGE
-	for e in game.enemies():
+	for e: Unit in game.live_enemies():
+		if not e.alive:
+			continue
 		var d: float = e.position.distance_to(position)
 		if e.spotted and d <= best_d:
 			best_d = d

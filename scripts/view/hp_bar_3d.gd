@@ -24,9 +24,18 @@ func _init(w := 0.5, show_full := false) -> void:
 	set_fraction(1.0, Color("6fd86f"))
 
 
+var _shown_f := -1.0
+var _shown_color := Color.TRANSPARENT
+
+
 func set_fraction(f: float, color: Color) -> void:
 	f = clampf(f, 0.0, 1.0)
 	visible = always_show or f < 1.0
+	# Resizing the quad rebuilds its mesh: only do it when something changed.
+	if f == _shown_f and color == _shown_color:
+		return
+	_shown_f = f
+	_shown_color = color
 	_fill_mesh.size = Vector2(width * f, 0.05)
 	# Billboarded meshes are offset in camera space: left-align, nudge toward the camera.
 	_fill_mesh.center_offset = Vector3(-width * (1.0 - f) * 0.5, 0, 0.01)

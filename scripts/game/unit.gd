@@ -41,12 +41,20 @@ var idle_offset := Vector2.ZERO
 ## Posted soldiers wait there and respond to enemies around it instead of the castle.
 var post := Vector2.INF
 
+## Candidates _pick_target examines before settling (nearest first).
+const PICK_LOOK_LIMIT := 8
+
 var _attack_timer := 0.0
-var _retarget_timer := 0.0
+## Starts at a random point so soldiers don't all rethink on the same tick.
+var _retarget_timer := randf() * Balance.RETARGET_INTERVAL
 var _path := PackedVector2Array()
 var _path_goal := Vector2.INF
 var _repath_timer := 0.0
 var _strict_timer := 0.0
+## The goal last seen in a clear straight line (Vector2.INF: none), and when to re-check.
+var _clear_goal := Vector2.INF
+var _line_check_timer := 0.0
+var _shortcut_timer := 0.0
 var _reveal_timer := 0.0
 var _flash := 0.0
 var _facing := Vector2.RIGHT
@@ -64,6 +72,9 @@ var _walk_t := 0.0
 ## Height of the ground under the soldier (world units), eased so steps between tiles
 ## don't pop.
 var ground_y := NAN
+var _ground := 0.0
+var _ground_pos := Vector2.INF
+var _ground_age := 0.0
 var _lunge := 0.0
 
 
@@ -75,7 +86,7 @@ func setup(g: Game, s: int, t: int, unit_owner: int, castle: Castle, col: Color)
 	home_castle = castle
 	color = col
 	var stats: Dictionary = Balance.UNITS[t]
-	var mult := Balance.ENEMY_STAT_MULT if s == Side.ENEMY else 1.0
+	var mult := Balance.ENEMY_STAT_MULT * Waves.toughness(g.wave) if s == Side.ENEMY else 1.0
 	max_hp = stats["hp"] * mult
 	hp = max_hp
 	attack = stats["attack"] * mult
@@ -196,8 +207,8 @@ func _think_friendly() -> void:
 		_retarget_timer = Balance.RETARGET_INTERVAL
 		var ref := order_point if has_order else position
 		var candidates: Array = []
-		for e in game.enemies():
-			if e.spotted and _wants_target(e):
+		for e: Unit in game.live_enemies():
+			if e.alive and e.spotted and _wants_target(e):
 				candidates.append(e)
 		target = _pick_target(candidates, ref)
 
@@ -232,8 +243,8 @@ func _think_enemy() -> void:
 	if not (target is Unit) and _retarget_timer <= 0.0:
 		_retarget_timer = Balance.RETARGET_INTERVAL
 		var candidates: Array = []
-		for f in game.friendlies():
-			if f.position.distance_to(position) <= Balance.ENEMY_ENGAGE_RANGE:
+		for f: Unit in game.units_near(position, Balance.ENEMY_ENGAGE_RANGE):
+			if f.side == Side.FRIENDLY and f.alive and f.position.distance_to(position) <= Balance.ENEMY_ENGAGE_RANGE:
 				candidates.append(f)
 		var picked := _pick_target(candidates, position)
 		if picked != null:
@@ -264,16 +275,21 @@ func _pick_target(candidates: Array, ref: Vector2) -> Node2D:
 	if candidates.is_empty():
 		return null
 	candidates.sort_custom(func(a, b): return a.position.distance_squared_to(ref) < b.position.distance_squared_to(ref))
-	var reachable: Array = []
+	# Nearest first. Reachability and blocking are costly, so only the nearest few are
+	# checked: the first unblocked one wins, else the nearest reachable.
+	var first_reachable: Node2D = null
+	var looked := 0
 	for c in candidates:
-		if _reachable(c):
-			reachable.append(c)
-	if reachable.is_empty():
-		return null
-	for c in reachable:
+		looked += 1
+		if looked > PICK_LOOK_LIMIT:
+			break
+		if not _reachable(c):
+			continue
+		if first_reachable == null:
+			first_reachable = c
 		if not _blocked(c):
 			return c
-	return reachable[0]
+	return first_reachable
 
 
 ## Can we walk to `other` at all (mountains permitting)?
@@ -285,7 +301,7 @@ func _reachable(other: Node2D) -> bool:
 ## True if another soldier stands on the straight line between us and `other`.
 func _blocked(other: Node2D) -> bool:
 	var r := Balance.UNIT_RADIUS * 1.5
-	for u in game.units:
+	for u: Unit in game.units_near_segment(position, other.position, r):
 		if u == self or u == other or not u.alive:
 			continue
 		var p := Geometry2D.get_closest_point_to_segment(u.position, position, other.position)
@@ -306,18 +322,15 @@ func _act(delta: float) -> void:
 		if position.distance_to(goal) <= reach:
 			if _attack_timer <= 0.0:
 				_strike()
-			_separate()
 			return
 	elif has_order:
 		goal = order_point
 	elif side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive:
 		goal = post if post != Vector2.INF else home_castle.position + idle_offset
 	else:
-		_separate()
 		return
 	if position.distance_to(goal) > reach:
 		_move_toward(goal, delta)
-	_separate()
 
 
 ## Second check against mountains (decided Dec 3): a mountain can land where soldiers
@@ -374,7 +387,15 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 	var next := goal
 	_strict_timer -= delta
 	var strict := _strict_timer > 0.0
-	if strict or not map.segment_passable(position, goal):
+	# A clear straight line stays clear as we walk along it, so it's checked once per goal
+	# (re-checked now and then, since crowding nudges us sideways, and when a chased
+	# target has moved off). Any corner it misses is caught by the step check below.
+	_line_check_timer -= delta
+	var tol := map.hex_size * 0.25
+	if strict or _line_check_timer <= 0.0 or _clear_goal.distance_squared_to(goal) > tol * tol:
+		_line_check_timer = 0.5
+		_clear_goal = goal if not strict and map.segment_passable(position, goal) else Vector2.INF
+	if _clear_goal == Vector2.INF:
 		_repath_timer -= delta
 		if _path.is_empty() or _repath_timer <= 0.0 or _path_goal.distance_to(goal) > map.hex_size * 0.5:
 			_path = map.find_path(position, goal)
@@ -389,8 +410,13 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 				return
 		# Skip ahead along the path when there's a clear shortcut — except in strict mode,
 		# where we only advance on reaching a waypoint (adjacent hex centers never clip a mountain).
+		# The shortcut is looked for a few times a second, not every tick.
+		_shortcut_timer -= delta
+		var look := not strict and _shortcut_timer <= 0.0
+		if look:
+			_shortcut_timer = 0.2
 		while _path.size() > 1 and (position.distance_to(_path[0]) < 6.0 \
-				or (not strict and map.segment_passable(position, _path[1]))):
+				or (look and map.segment_passable(position, _path[1]))):
 			_path.remove_at(0)
 		next = _path[0]
 	else:
@@ -409,22 +435,8 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 		# center (always reachable in a straight line) and follow waypoints strictly for a bit.
 		position = position.move_toward(map.hex_center(hex()), step)
 		_strict_timer = 1.5
+		_clear_goal = Vector2.INF
 		_path = PackedVector2Array()
-
-
-func _separate() -> void:
-	var min_d := Balance.UNIT_RADIUS * 2.0
-	for u in game.units:
-		if u == self or not u.alive:
-			continue
-		var d := position - u.position
-		var l := d.length()
-		if l >= min_d:
-			continue
-		var away := d / l if l > 0.01 else Vector2.RIGHT.rotated(randf() * TAU)
-		var p := position + away * (min_d - l) * 0.5
-		if game.hex_map.is_passable_at(p):
-			position = p
 
 
 # --- 3D view -----------------------------------------------------------------
@@ -539,7 +551,14 @@ func _sync_view(delta: float) -> void:
 		_walk_t += delta * 10.0
 	_lunge = maxf(0.0, _lunge - delta)
 	var bob := absf(sin(_walk_t)) * 0.04 if moved > 0.05 else 0.0
-	var ground := _ground_at(position)
+	# The ground lookup is costly: redo it once we've moved a little, or every half second
+	# (the tile underfoot may have been raised).
+	_ground_age += delta
+	if position.distance_squared_to(_ground_pos) > 1.0 or _ground_age > 0.5:
+		_ground_pos = position
+		_ground_age = 0.0
+		_ground = _ground_at(position)
+	var ground := _ground
 	ground_y = ground if is_nan(ground_y) or delta <= 0.0 else lerpf(ground_y, ground, minf(1.0, delta * 14.0))
 	_view.position = View3D.to3(position, ground_y)
 	_body.rotation.y = View3D.yaw(_facing)
