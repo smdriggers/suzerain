@@ -21,7 +21,7 @@ Select a card and press Delete to discard it for free.
 
 LAND, GOLD AND TROOPS
 Every tile you own gives gold each build phase and trains its own lights, heavies and knights up to its quota. Troops cost no gold.
-You can own only so many tiles yourself (more with extra castles); the rest goes to lords.
+You can own only so many tiles yourself (more with extra castles); land past that limit can be given to your vassals.
 Click a tile to claim it, grant it to a neighbouring lord, upgrade it or build a castle. Upgrading land or a castle raises its gold and the troops it trains.
 
 BATTLE
@@ -92,6 +92,15 @@ var _arriving: Dictionary = {}
 var _tile_bar: PanelContainer
 var _tile_actions: HBoxContainer
 var _tile_bar_hex := Vector2i.ZERO
+## The tutorial: Sir Guillaume's panel, and the gold boxes round what he points at.
+var _narrator: PanelContainer
+var _narrator_text: Label
+var _narrator_button: Button
+var _highlight_layer: Control
+var _highlights: Array[Rect2] = []
+var _tutorial_end: PanelContainer
+## The narrator panel's bottom edge, this far above the bottom of the screen (over the hand).
+const NARRATOR_BOTTOM := 186.0
 
 
 func setup(g: Game) -> void:
@@ -107,6 +116,7 @@ func _process(delta: float) -> void:
 	refresh_bar()
 	_place_tile_bar()
 	_place_hover_hint()
+	_update_highlights()
 	if game.phase == Game.Phase.WAVE:
 		_inspector_timer -= delta
 		if _inspector_timer <= 0.0:
@@ -170,7 +180,7 @@ func refresh_bar() -> void:
 	_clock.visible = g.phase == Game.Phase.BUILD
 	if _clock.visible:
 		var secs := ceili(g.build_time_left)
-		_clock.text = "Wave %d in %d:%02d" % [g.wave + 1, secs / 60, secs % 60] if not g.debug_infinite_build 			else "Wave %d: press Space" % (g.wave + 1)
+		_clock.text = "Wave %d in %d:%02d" % [g.wave + 1, secs / 60, secs % 60] if not g.build_timer_frozen() 			else "Wave %d: press Space" % (g.wave + 1)
 		_hourglass.fraction = g.build_time_left / Balance.BUILD_PHASE_SECONDS
 		# Warms from parchment to amber to red as the wave nears.
 		var warn := Color("f2e6c8")
@@ -324,6 +334,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_pause()
 	elif key == KEY_H:
 		show_overlay(Overlay.NONE if _overlay == Overlay.HOW_TO else Overlay.HOW_TO)
+	elif (key == KEY_ENTER or key == KEY_KP_ENTER) and _overlay == Overlay.NONE and game.tutorial_running() \
+			and game.tutorial.current_kind() == "say":
+		game.tutorial.dismiss()
 	elif key == KEY_ESCAPE:
 		if _overlay == Overlay.HOW_TO:
 			show_overlay(Overlay.MENU)
@@ -367,6 +380,10 @@ func show_overlay(page: int) -> void:
 			if game.is_running():
 				_overlay_button("Resume", show_overlay.bind(Overlay.NONE))
 			_overlay_button("How to play  [H]", show_overlay.bind(Overlay.HOW_TO))
+			if game.tutorial_running():
+				_overlay_button("Skip tutorial", _skip_tutorial)
+			else:
+				_overlay_button("Tutorial", _start_tutorial)
 			_overlay_button("Restart this game", _restart.bind(true))
 			_overlay_button("New game", _restart.bind(false))
 			_overlay_button("Quit to desktop", func(): get_tree().quit())
@@ -528,7 +545,10 @@ func _refresh_tile_bar() -> void:
 			if g.hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL:
 				_tile_action(ActionButton.Icon.LEVEL, "Upgrade the land to level %d.\n%s" % [g.hex_map.level_of(hex) + 1, _level_line(hex)],
 					Balance.TILE_UPGRADE_COST, Color.WHITE, g.level_tile.bind(hex), g.why_not_level_tile(hex))
-			_tile_action(ActionButton.Icon.CASTLE, "Build a castle here.\nTroops can report to it, and it shoots at enemies in range.",
+			var castle_build_tip := "Build a castle here.\nTroops can report to it, and it shoots at enemies in range."
+			if g.hex_map.level_of(hex) > 1:
+				castle_build_tip += "\nThis land's upgrades (level %d) will be lost: a castle tile grows by upgrading the castle." % g.hex_map.level_of(hex)
+			_tile_action(ActionButton.Icon.CASTLE, castle_build_tip,
 				Balance.CASTLE_BUILD_COST, Color.WHITE, g.build_castle.bind(hex), g.why_not_build_castle(hex))
 			_tile_action(ActionButton.Icon.RELEASE, "Release this land: it lies fallow, unowned.",
 				Balance.RELEASE_COST, Color.WHITE, g.release.bind(hex), g.why_not_release(hex))
@@ -791,6 +811,8 @@ func _build() -> void:
 	end_row.add_child(_button("Try this game again", _restart.bind(true)))
 	end_row.add_child(_button("Quit", func(): get_tree().quit()))
 
+	_build_tutorial_ui()
+
 	# Pause screen and menu: dims the game and blocks clicks while up.
 	_overlay_layer = Control.new()
 	_anchor(_overlay_layer, 0, 0, 1, 1, 0, 0, 0, 0)
@@ -834,6 +856,8 @@ func _build() -> void:
 	_anchor(_fly_layer, 0, 0, 1, 1, 0, 0, 0, 0)
 	_fly_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fly_layer)
+	# The tutorial's boxes go over the tile buttons they point at.
+	move_child(_highlight_layer, -1)
 
 
 func _build_debug_panel() -> void:
@@ -887,12 +911,158 @@ func _draw_drag() -> void:
 		_drag_layer.draw_rect(_drag_rect, Color(1, 1, 1, 0.7), false, 1.0)
 
 
-## Starts over: the same game again (`same_seed`) or a freshly dealt one.
+## Starts over: the same game again (`same_seed`) or a freshly dealt one. Restarting
+## the tutorial restarts the tutorial.
 func _restart(same_seed: bool) -> void:
 	Engine.time_scale = 1.0
 	get_tree().paused = false
 	Game.replay_next = same_seed
+	Game.tutorial_next = same_seed and game.tutorial != null and game.tutorial.active
 	get_tree().reload_current_scene()
+
+
+func _start_tutorial() -> void:
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	Game.tutorial_next = true
+	get_tree().reload_current_scene()
+
+
+func _skip_tutorial() -> void:
+	show_overlay(Overlay.NONE)
+	game.tutorial.finish()
+	game.notify("Tutorial skipped. The hourglass runs again: wave %d is coming." % (game.wave + 1))
+
+
+# --- Tutorial ----------------------------------------------------------------
+
+## Shows Sir Guillaume's line ("" hides the panel). `kind`: "say" has Continue, "task"
+## has Skip, "brief" has no button.
+func show_narrator(text: String, kind: String) -> void:
+	_narrator.visible = text != ""
+	if text == "":
+		return
+	_narrator_button.visible = kind == "say" or kind == "task"
+	_narrator_button.text = "Continue  [Enter]" if kind == "say" else "Skip this step"
+	_narrator_button.flat = kind == "task"
+	if _narrator_text.text != text:
+		_narrator_text.text = text
+		_narrator.reset_size()
+	# Sits just above the hand, growing upward with the text.
+	_narrator.position = Vector2(10, get_viewport().get_visible_rect().size.y - NARRATOR_BOTTOM - _narrator.size.y)
+
+
+func _narrator_pressed() -> void:
+	if game.tutorial != null:
+		game.tutorial.dismiss()
+
+
+## The tutorial's last panel: keep going as a normal game, or start fresh.
+func show_tutorial_end() -> void:
+	_tutorial_end.visible = true
+
+
+func _keep_playing() -> void:
+	_tutorial_end.visible = false
+	game.tutorial.finish()
+	game.notify("The realm is yours. The hourglass runs again: wave %d is coming." % (game.wave + 1))
+
+
+## Where the tutorial is pointing: gold rings on hexes, gold boxes round HUD parts.
+func _update_highlights() -> void:
+	_highlights.clear()
+	var mark: Dictionary = {}
+	if game.tutorial_running() and _overlay == Overlay.NONE:
+		mark = game.tutorial.current_mark()
+	game.hex_map.set_marked(mark.get("hexes", []))
+	for id in mark.get("ui", []):
+		match id:
+			"start":
+				if _start_button.is_visible_in_tree():
+					_highlights.append(_start_button.get_global_rect())
+			"draw":
+				_highlights.append(_draw_pile.get_global_rect())
+			"bar":
+				_highlights.append(_status.get_global_rect())
+	if mark.has("card") and game.selected_card < 0:
+		var wants: Callable = mark["card"]
+		for v in _hand_box.get_children():
+			if wants.call((v as CardView).card):
+				_highlights.append(v.get_global_rect())
+	if mark.has("action") and _tile_bar.visible:
+		for b in _tile_actions.get_children():
+			if (b as ActionButton).icon_id == mark["action"]:
+				_highlights.append(b.get_global_rect())
+	if mark.has("stance") and _inspector_panel.visible:
+		for b in _inspector_buttons.get_children():
+			for s in STANCE_BUTTONS:
+				if (b as Button).text == s[0] and (mark["stance"] == -1 or mark["stance"] == s[1]):
+					_highlights.append(b.get_global_rect())
+	_highlight_layer.queue_redraw()
+
+
+func _draw_highlights() -> void:
+	var a := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.006)
+	for r in _highlights:
+		var box := r.grow(9)
+		_highlight_layer.draw_rect(box, Color(1.0, 0.86, 0.35, a), false, 4.0)
+		_highlight_layer.draw_rect(box.grow(3), Color(0.95, 0.83, 0.42, a * 0.35), false, 2.0)
+
+
+func _build_tutorial_ui() -> void:
+	_narrator = _panel()
+	_narrator.get_theme_stylebox("panel").set_content_margin_all(14)
+	_anchor(_narrator, 0, 1, 0, 1, 10, -186, 590, -186)
+	_narrator.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_narrator.visible = false
+	add_child(_narrator)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	_narrator.add_child(v)
+	var who := Label.new()
+	who.text = Tutorial.NARRATOR
+	who.add_theme_font_size_override("font_size", 15)
+	who.add_theme_color_override("font_color", Color("f2d36b"))
+	v.add_child(who)
+	_narrator_text = Label.new()
+	_narrator_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_narrator_text.custom_minimum_size = Vector2(550, 0)
+	_narrator_text.add_theme_font_size_override("font_size", 18)
+	v.add_child(_narrator_text)
+	_narrator_button = _button("Continue", _narrator_pressed)
+	_narrator_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	v.add_child(_narrator_button)
+
+	_tutorial_end = _panel()
+	_anchor(_tutorial_end, 0.5, 0.5, 0.5, 0.5, -240, -85, 240, 85)
+	_tutorial_end.visible = false
+	add_child(_tutorial_end)
+	var ev := VBoxContainer.new()
+	ev.alignment = BoxContainer.ALIGNMENT_CENTER
+	ev.add_theme_constant_override("separation", 8)
+	_tutorial_end.add_child(ev)
+	var title := Label.new()
+	title.text = "Tutorial complete"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 26)
+	ev.add_child(title)
+	var detail := Label.new()
+	detail.text = "Keep this realm and play on toward wave %d,\nor start a fresh game." % Balance.WAVE_COUNT
+	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ev.add_child(detail)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	ev.add_child(row)
+	row.add_child(_button("Keep playing this realm", _keep_playing))
+	row.add_child(_button("New game", _restart.bind(false)))
+	row.add_child(_button("Quit", func(): get_tree().quit()))
+
+	_highlight_layer = Control.new()
+	_anchor(_highlight_layer, 0, 0, 1, 1, 0, 0, 0, 0)
+	_highlight_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_highlight_layer.draw.connect(_draw_highlights)
+	add_child(_highlight_layer)
 
 
 func _panel() -> PanelContainer:

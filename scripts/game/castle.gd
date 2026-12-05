@@ -72,7 +72,7 @@ func _physics_process(delta: float) -> void:
 func take_damage(amount: float) -> void:
 	if not alive:
 		return
-	hp = maxf(0.0, hp - amount)
+	hp = maxf(game.castle_floor(self) if game != null else 0.0, hp - amount)
 	if hp <= 0.0:
 		alive = false
 		fallen.emit(self)

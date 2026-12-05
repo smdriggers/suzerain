@@ -26,6 +26,8 @@ Needs macOS 11 or later. Runs natively on both Apple Silicon and Intel Macs.
 
 ## How to play
 
+New to it? Press **Esc** and choose **Tutorial**. Sir Guillaume walks you through land, waves, vassals, stances, building and cards over three small waves (about 15 minutes). The tutorial can't be lost, and at the end you can keep playing the same realm toward wave 50. **Skip tutorial** is in the Esc menu.
+
 ### The goal
 
 Survive all 50 waves. They start small and grow steadily; after wave 12, each wave brings more enemies and they hit harder and last longer. You lose if your **home castle** (the one in the middle) falls.
@@ -98,6 +100,12 @@ Run the tests:
 
 ```
 godot --headless --path . --fixed-fps 60 --script res://tests/run_tests.gd
+```
+
+Play the tutorial through with a bot (add `TUT_RUSH=1` to ignore every step and just start each wave):
+
+```
+godot --headless --path . --fixed-fps 60 --script res://tests/tutorial_run.gd
 ```
 
 Build the Windows and Mac releases (needs Godot's 4.7.2 export templates):

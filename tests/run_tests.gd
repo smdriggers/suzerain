@@ -931,6 +931,16 @@ func _test_clear_rules() -> void:
 	check(game.message.contains("you have 0"), "a refused claim shows its reason")
 	game.money = gold
 	check(game.why_not_claim(unowned) == "", "an allowed claim has no reason")
+	# Upgrading land, then building a castle on it: the land's upgrades go.
+	game.money = 9999
+	game.claim(unowned)
+	game.level_tile(unowned)
+	game.level_tile(unowned)
+	check(map.level_of(unowned) == 3, "(setup) land upgraded to level 3")
+	game.build_castle(unowned)
+	check(map.level_of(unowned) == 1 and game.tile_gold(unowned) == Balance.TERRAIN_MONEY[Terrain.Type.PLAINS],
+		"a castle on upgraded land drops the land's upgrades (no extra gold)")
+	game.money = gold
 	# Troops only go to explored ground.
 	check(game.why_not_destination(fog).contains("explored"), "troops can't be sent into the fog")
 	check(map.find_path(map.hex_center(HexMap.HOME), map.hex_center(fog), true).is_empty(), "explored-only paths don't enter the fog")

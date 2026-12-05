@@ -77,6 +77,15 @@ var message_time_left := 0.0
 static var run_seed := 0
 ## Set before reloading the scene to replay `run_seed` instead of rolling a new one.
 static var replay_next := false
+## Set before reloading the scene to start the tutorial instead of a normal game.
+static var tutorial_next := false
+const TUTORIAL_SEED := 20261204
+
+## The running tutorial (null in a normal game, or once it's finished or skipped).
+var tutorial: Tutorial = null
+## How many times the player has done each kind of thing ("stance", "post", "event",
+## ...). The tutorial watches these to know when a step is done.
+var tally: Dictionary = {}
 
 var _spawn_queue: Array = []
 ## Living soldiers bucketed into GRID_CELL-px squares, so crowd checks only look at
@@ -99,7 +108,11 @@ var _drag_start := Vector2.ZERO
 func _ready() -> void:
 	# Runs after every soldier has moved (see _physics_process).
 	process_physics_priority = 100
-	if not replay_next:
+	var tutorial_run := tutorial_next
+	tutorial_next = false
+	if tutorial_run:
+		run_seed = TUTORIAL_SEED
+	elif not replay_next:
 		run_seed = randi()
 	replay_next = false
 	seed(run_seed)
@@ -117,8 +130,15 @@ func _ready() -> void:
 		_spawn_friendly(t, home_castle, HexMap.HOME if fits else NO_ORIGIN)
 	money = Balance.START_MONEY
 	deck.hand_limit = hand_limit()
-	deck.draw(Balance.OPENING_HAND, false)
+	if tutorial_run:
+		tutorial = Tutorial.new()
+		tutorial.game = self
+		tutorial.setup_deck()
+	else:
+		deck.draw(Balance.OPENING_HAND, false)
 	hud.setup(self)
+	if tutorial != null:
+		add_child(tutorial)
 	_begin_build_phase(true)
 
 
@@ -130,7 +150,7 @@ func _process(delta: float) -> void:
 		state_changed.emit()
 	match phase:
 		Phase.BUILD:
-			if not debug_infinite_build:
+			if not build_timer_frozen():
 				build_time_left -= delta
 			if build_time_left <= 0.0:
 				start_wave()
@@ -164,6 +184,25 @@ func spawn_fx(kind: int, pos: Vector2, color: Color) -> void:
 
 func is_running() -> bool:
 	return phase == Phase.BUILD or phase == Phase.WAVE
+
+
+## The build phase doesn't count down: unlimited build time, or the tutorial (where
+## you start each wave yourself).
+func build_timer_frozen() -> bool:
+	return debug_infinite_build or tutorial_running()
+
+
+func tutorial_running() -> bool:
+	return tutorial != null and tutorial.active
+
+
+## The lowest a castle's HP can go: in the tutorial castles can't fall.
+func castle_floor(c: Castle) -> float:
+	return c.max_hp * Tutorial.CASTLE_FLOOR if tutorial_running() else 0.0
+
+
+func _tally(key: String) -> void:
+	tally[key] = tally.get(key, 0) + 1
 
 
 # --- Phases ------------------------------------------------------------------
@@ -202,11 +241,20 @@ func start_wave() -> void:
 	if not hoard_choices.is_empty():
 		notify("Choose a card from the Ancient Hoard before the wave starts.")
 		return
+	if tutorial_running() and wave >= Tutorial.LAST_WAVE:
+		notify("The tutorial is over. Choose Keep playing this realm (or New game) first.")
+		return
 	wave += 1
 	phase = Phase.WAVE
 	selected_card = -1
 	free_draws = 0
-	_spawn_queue = Waves.build_spawn_queue(wave, hex_map)
+	_spawn_queue = Waves.build_spawn_queue(wave, hex_map,
+		tutorial.wave_composition(wave) if tutorial_running() else {})
+	if tutorial_running() and units_of(HexMap.PLAYER).is_empty():
+		# The tutorial can't be lost: with no soldiers left, the household rides out.
+		for t in Tutorial.HOUSEHOLD:
+			_spawn_friendly(t, home_castle, NO_ORIGIN)
+		notify("Sir Guillaume's household rides out to hold the keep")
 	_wave_clock = 0.0
 	for lord in lords.values():
 		# A defiant lord gives no time at all; any favor waits for a wave they answer.
@@ -461,6 +509,9 @@ func _create_castle(hex: Vector2i, owner_id: int, hp: float, home: bool) -> Cast
 	castle_layer.add_child(c)
 	castles.append(c)
 	hex_map.castle_hexes[hex] = 1
+	# A castle tile grows through the castle's level, not the land's: any land upgrades
+	# go (otherwise their gold and troops would count on top of the castle's).
+	hex_map.levels.erase(hex)
 	return c
 
 
@@ -738,6 +789,8 @@ func player_tile_cap() -> int:
 	for c in player_castles():
 		if c.level >= Balance.CASTLE_MAX_LEVEL:
 			top += 1
+	if tutorial_running() and tutorial.land_cap > 0:
+		return tutorial.land_cap
 	return Balance.PLAYER_TILE_CAP + Balance.CAP_PER_EXTRA_CASTLE * maxi(0, player_castles().size() - 1) 		+ Balance.CAP_PER_MAX_CASTLE * top
 
 
@@ -955,6 +1008,7 @@ func _why_not_event(id: String, hex: Vector2i) -> String:
 
 
 func _play_event(id: String, hex: Vector2i) -> void:
+	_tally("event")
 	match id:
 		"aid":
 			var lord := lord_at(hex)
@@ -1103,6 +1157,7 @@ func _resolve_calamities(cards: Array[Card]) -> void:
 
 
 func _resolve_calamity(id: String) -> void:
+	_tally("calamity")
 	var title: String = Balance.CALAMITIES[id]["name"]
 	var detail := ""
 	match id:
@@ -1178,6 +1233,7 @@ func _owner_gold(owner_id: int) -> int:
 
 
 func _build_improvement(id: String, hex: Vector2i) -> void:
+	_tally("improvement")
 	var info: Dictionary = Balance.IMPROVEMENTS[id]
 	var owner_id := hex_map.owner_of(hex)
 	if owner_id == HexMap.PLAYER:
@@ -1439,6 +1495,7 @@ func build_castle(hex: Vector2i) -> void:
 		notify(why_not_build_castle(hex))
 		return
 	money -= Balance.CASTLE_BUILD_COST
+	_tally("castle_built")
 	_create_castle(hex, HexMap.PLAYER, Balance.CASTLE_HP, false)
 	sfx.play_ui("coin")
 	state_changed.emit()
@@ -1467,6 +1524,7 @@ func upgrade_castle(c: Castle) -> void:
 		notify(why_not_upgrade(c))
 		return
 	money -= Balance.CASTLE_UPGRADE_COST
+	_tally("castle_upgraded")
 	_raise_castle(c)
 	sfx.play_ui("coin")
 	state_changed.emit()
@@ -1553,6 +1611,7 @@ func level_tile(hex: Vector2i) -> void:
 		notify(why_not_level_tile(hex))
 		return
 	money -= Balance.TILE_UPGRADE_COST
+	_tally("land_upgraded")
 	_raise_tile(hex)
 	sfx.play_ui("coin")
 	state_changed.emit()
@@ -1714,6 +1773,7 @@ func _right_click(world: Vector2) -> void:
 			if lord == null or (lord.command_time_left <= 0.0 and not crusading()):
 				refused += 1
 				continue
+			_tally("vassal_order")
 		u.give_order(world)
 	if refused > 0:
 		notify("%d vassal troop%s ignored you: your command time with their lord has run out. Play Favor for more time, or Crusade to command every vassal this wave." % [
@@ -1757,6 +1817,7 @@ func _post_selected(world: Vector2) -> void:
 		u.clear_order()
 		posted += 1
 	if posted > 0:
+		_tally("post")
 		notify("%d troops posted" % posted)
 	if refused > 0:
 		notify("%d vassal troop%s stayed put: vassals can only be posted on their own lord's land." % [
@@ -1785,6 +1846,7 @@ func set_selected_stance(stance: int) -> void:
 		else:
 			vassal += 1
 	if changed > 0:
+		_tally("stance")
 		notify("%d troop%s: %s" % [changed, "" if changed == 1 else "s", Unit.STANCE_NAMES[stance]])
 	if vassal > 0:
 		notify("%d vassal troop%s kept their stance: vassals fight their lord's way. Stances are for your own troops." % [
