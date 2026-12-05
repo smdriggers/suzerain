@@ -61,6 +61,10 @@ var _hex_keys: Dictionary = {}
 var _spots: Dictionary = {}
 var _hover_ring: MeshInstance3D
 var _select_ring: MeshInstance3D
+## Hexes the tutorial is pointing at, and the gold rings that mark them.
+var _marked: Array = []
+var _mark_rings: Array[MeshInstance3D] = []
+const MARK_COLOR := Color("f2d36b")
 
 
 func _init() -> void:
@@ -207,6 +211,11 @@ func set_selected(hex: Vector2i, on: bool) -> void:
 	has_selection = on
 
 
+## Gold pulsing rings on these hexes (the tutorial's pointers); [] clears them.
+func set_marked(hexes: Array) -> void:
+	_marked = hexes
+
+
 # --- Rendering (3D) ----------------------------------------------------------
 
 func level_of(hex: Vector2i) -> int:
@@ -232,6 +241,22 @@ func _process(_delta: float) -> void:
 	_select_ring.visible = has_selection
 	if has_selection:
 		_select_ring.position = View3D.to3(hex_center(selected_hex), RING_HEIGHT * 3.0)
+	_place_mark_rings()
+
+
+func _place_mark_rings() -> void:
+	while _mark_rings.size() < _marked.size():
+		var r := View3D.part(_view, View3D.hex_ring(0.9, 0.76), View3D.mat(MARK_COLOR, true))
+		r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_mark_rings.append(r)
+	var pulse := 0.88 + 0.08 * sin(Time.get_ticks_msec() * 0.006)
+	for i in _mark_rings.size():
+		var r := _mark_rings[i]
+		r.visible = i < _marked.size()
+		if r.visible:
+			var hex: Vector2i = _marked[i]
+			r.position = View3D.to3(hex_center(hex), RING_HEIGHT * 4.0)
+			r.scale = Vector3(pulse, 1.0, pulse)
 
 
 func _build_view() -> void:

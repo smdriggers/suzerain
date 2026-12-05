@@ -59,8 +59,9 @@ static func edge_hexes(dir_name: String, map: HexMap) -> Array:
 
 ## Spawn entries {"type", "pos", "at"} sorted by "at" (seconds into the wave). Each
 ## direction trickles its enemies in at SPAWN_INTERVAL, all directions at once.
-static func build_spawn_queue(wave: int, map: HexMap) -> Array:
-	var comp := composition(wave)
+## `scripted`: a fixed composition (the tutorial's) instead of a rolled one.
+static func build_spawn_queue(wave: int, map: HexMap, scripted: Dictionary = {}) -> Array:
+	var comp := scripted if not scripted.is_empty() else composition(wave)
 	var queue: Array = []
 	for d in comp:
 		var edges := edge_hexes(d, map)
