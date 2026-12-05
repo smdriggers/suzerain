@@ -8,11 +8,21 @@ The catch: your vassals defend only their own land. A lord on the border takes t
 
 ## Download and play
 
+**Windows**
+
 1. Go to the [Releases page](https://github.com/smdriggers/suzerain/releases) and download the latest `Suzerain-windows.zip`.
 2. Unzip it anywhere and run `Suzerain.exe`. No install needed.
 3. Windows may warn that the app is from an **unknown publisher**, because test builds aren't code-signed. Click **More info → Run anyway**.
 
-**Requirements:** Windows 10 or 11 (64-bit) and a graphics card with Vulkan support (most from the last several years).
+Needs Windows 10 or 11 (64-bit) and a graphics card with Vulkan support (most from the last several years).
+
+**Mac**
+
+1. Download the latest `Suzerain-macos.zip` from the [Releases page](https://github.com/smdriggers/suzerain/releases) and unzip it.
+2. Drag `Suzerain.app` to your Applications folder (or anywhere) and open it.
+3. The first time, macOS will refuse to open it, because test builds aren't notarized by Apple. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to Suzerain. You only have to do this once.
+
+Needs macOS 11 or later. Runs natively on both Apple Silicon and Intel Macs.
 
 ## How to play
 
@@ -54,7 +64,9 @@ Select a card and press **Delete** to discard it for free.
 
 Lights beat heavies, heavies beat knights, and knights beat lights. Each type also fights better on its favoured terrain: lights in woods, heavies on hills, knights on plains.
 
-- **Your troops:** drag to select, then right-click to direct them. Right-click one of your castles to station them there.
+- **Your troops:** drag to select, then right-click to direct them. Right-click one of your castles to station them there. Troops only go where you've explored.
+- **Stances:** with your troops selected, pick how they fight. **Aggressive** (the default) answers enemies up to 4 hexes from their post or castle. **Defensive** stays within a hex and a half. **Stand ground** holds its spot and fights only what comes into reach. **No attack** never fights, for pulling troops back.
+- **The fog:** enemies march through the fog from the edge of the map, but they can't attack from it, and once they step onto your explored land they can't slip back into it.
 - **Vassal troops:** you can command these for only a few seconds each wave. After that, they go back to guarding their lord's land.
 
 ### Controls
@@ -69,6 +81,7 @@ Lights beat heavies, heavies beat knights, and knights beat lights. Each type al
 | Double-click a soldier | Select every soldier of that kind on screen |
 | Right-click | Direct selected troops, or station them at your castle |
 | **X** | Cancel the selected troops' orders |
+| **Q / E / R / T** | Stance: aggressive / defensive / stand ground / no attack |
 | **Space** | Start the wave early |
 | **P** | Pause |
 | **Esc** | Clear the selection, or open the menu (restart, new game, quit) |
@@ -87,8 +100,9 @@ Run the tests:
 godot --headless --path . --fixed-fps 60 --script res://tests/run_tests.gd
 ```
 
-Build a Windows release (needs Godot's 4.7.2 export templates):
+Build the Windows and Mac releases (needs Godot's 4.7.2 export templates):
 
 ```
 godot --headless --path . --export-release "Windows Desktop" build/Suzerain.exe
+godot --headless --path . --export-release "macOS" build/Suzerain-macos.zip
 ```

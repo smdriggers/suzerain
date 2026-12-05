@@ -67,6 +67,9 @@ var _fx_layer: Node3D
 const MAX_FX := 40
 
 var message := ""
+## Why the selected card can't be played on the hex under the mouse ("" if it can, or
+## no card is selected). The HUD shows it beside the cursor.
+var hover_reason := ""
 var message_time_left := 0.0
 
 ## The seed this game was dealt from. Restart replays it (same deck order and map
@@ -197,7 +200,7 @@ func start_wave() -> void:
 	if phase != Phase.BUILD:
 		return
 	if not hoard_choices.is_empty():
-		notify("Choose a card from the hoard first")
+		notify("Choose a card from the Ancient Hoard before the wave starts.")
 		return
 	wave += 1
 	phase = Phase.WAVE
@@ -306,9 +309,9 @@ func _separate_units() -> void:
 						continue
 					var away := d / l if l > 0.01 else Vector2.RIGHT.rotated(randf() * TAU)
 					var push := away * (min_d - l) * 0.5
-					if hex_map.is_passable_at(a.position + push):
+					if hex_map.is_passable_at(a.position + push, a.explored_only()):
 						a.position += push
-					if hex_map.is_passable_at(b.position - push):
+					if hex_map.is_passable_at(b.position - push, b.explored_only()):
 						b.position -= push
 	_grid_tick = -1
 
@@ -399,7 +402,7 @@ func idle_slot(castle: Castle) -> Vector2:
 		var n := i + step
 		var ring := int(n / 8.0)
 		var offset := Vector2.RIGHT.rotated(n * TAU / 8.0 + ring * 0.4) * (24.0 + ring * 14.0)
-		if hex_map.is_passable_at(castle.position + offset):
+		if hex_map.is_passable_at(castle.position + offset, true):
 			return offset
 	return Vector2.ZERO
 
@@ -479,14 +482,15 @@ func nearest_castle(pos: Vector2) -> Castle:
 
 
 ## Nearest castle (by straight-line distance) that can actually be walked to.
-func nearest_reachable_castle(pos: Vector2) -> Castle:
+## `explored_only`: the path may not cross the fog (see Unit.explored_only).
+func nearest_reachable_castle(pos: Vector2, explored_only := false) -> Castle:
 	var list: Array = []
 	for c in castles:
 		if c.alive:
 			list.append(c)
 	list.sort_custom(func(a, b): return a.position.distance_squared_to(pos) < b.position.distance_squared_to(pos))
 	for c in list:
-		if not hex_map.find_path(pos, c.position).is_empty():
+		if not hex_map.find_path(pos, c.position, explored_only).is_empty():
 			return c
 	return null
 
@@ -747,7 +751,11 @@ func card_playable_now(card: Card) -> bool:
 
 
 func select_card(index: int) -> void:
-	if index >= deck.hand.size() or not card_playable_now(deck.hand[index]):
+	if index >= deck.hand.size():
+		return
+	if not card_playable_now(deck.hand[index]):
+		# The tile doesn't matter here: this says why the card can't be played at all.
+		notify(why_not_card(index, HexMap.HOME))
 		return
 	# Events that aren't played on a tile take effect as soon as they're clicked.
 	if plays_on_click(deck.hand[index]):
@@ -765,35 +773,71 @@ func plays_on_click(card: Card) -> bool:
 
 
 func card_valid_at(index: int, hex: Vector2i) -> bool:
+	return why_not_card(index, hex) == ""
+
+
+## Why card `index` can't be played on `hex` ("" if it can).
+func why_not_card(index: int, hex: Vector2i) -> String:
 	if index < 0 or index >= deck.hand.size():
-		return false
+		return "Pick a card from your hand first."
 	var card := deck.hand[index]
-	if money < card.play_cost() or not card_playable_now(card):
-		return false
+	if not hoard_choices.is_empty():
+		return "Choose a card from the Ancient Hoard first."
+	if phase == Phase.WAVE and not card.playable_anytime():
+		return "%s can only be played between waves. During a wave only \"Any time\" events work." % card.title()
+	var p := _phase_reason("Cards can be played")
+	if p != "" and phase != Phase.WAVE:
+		return p
+	var gold := _gold_reason(card.play_cost(), "Playing %s" % card.title())
+	if gold != "":
+		return gold
 	match card.kind:
 		Card.Kind.LAND:
-			return hex_map.can_place(hex)
+			return why_not_place(hex)
 		Card.Kind.CHARACTER:
-			return can_seat_lord(hex) or lord_at(hex) != null or _own_castle_at(hex) != null
+			return _why_not_character(hex)
 		Card.Kind.EVENT:
-			return _event_valid(card.effect_id, hex)
+			return _why_not_event(card.effect_id, hex)
 		Card.Kind.IMPROVEMENT:
-			return can_improve(card.effect_id, hex)
-	return false
+			return why_not_improve(card.effect_id, hex)
+	return "That card can't be played."
+
+
+## Why a land card can't go on `hex` ("" if it can).
+func why_not_place(hex: Vector2i) -> String:
+	if hex_map.is_placed(hex):
+		return "That land is already explored. Land cards go on the unexplored hexes around the map."
+	if not hex_map.is_in_bounds(hex):
+		return "That's beyond the edge of the realm."
+	if not hex_map.can_place(hex):
+		return "New land must touch explored land. Play it on a hex next to the map."
+	return ""
+
+
+## A character seats a new lord on unowned land, joins a lord as a champion on their
+## land, or rides as your champion from your castle.
+func _why_not_character(hex: Vector2i) -> String:
+	if can_seat_lord(hex) or lord_at(hex) != null or _own_castle_at(hex) != null:
+		return ""
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	var where := "Play a character on unowned land to seat a new lord, on a lord's land to give them a champion, or on your castle to make them your champion."
+	if not Terrain.is_passable(hex_map.terrain_at(hex)):
+		return "No one can be seated on a mountain. " + where
+	if hex_map.owner_of(hex) == HexMap.PLAYER:
+		return "This is your own land, with no castle on it. " + where
+	if improvements.has(hex):
+		return "The %s here leaves no room for a lord's castle. %s" % [Balance.IMPROVEMENTS[improvements[hex]]["name"], where]
+	return where
 
 
 func play_card(index: int, hex: Vector2i) -> bool:
 	if index < 0 or index >= deck.hand.size():
 		return false
-	if not card_playable_now(deck.hand[index]):
-		notify("That card can only be played during the build phase")
-		return false
-	if not card_valid_at(index, hex):
-		var cost := deck.hand[index].play_cost()
-		if money < cost:
-			notify("That card costs %d gold" % cost)
-		else:
-			notify("Can't play that card there")
+	var why := why_not_card(index, hex)
+	if why != "":
+		notify(why)
 		return false
 	var card := deck.play(index)
 	money -= card.play_cost()
@@ -819,12 +863,19 @@ func play_card(index: int, hex: Vector2i) -> bool:
 
 
 func can_discard() -> bool:
-	return phase == Phase.BUILD
+	return why_not_discard() == ""
+
+
+func why_not_discard() -> String:
+	return _phase_reason("Cards can be discarded")
 
 
 ## Discards a card from your hand, free.
 func discard_card(index: int) -> void:
-	if not can_discard() or index < 0 or index >= deck.hand.size():
+	if index < 0 or index >= deck.hand.size():
+		return
+	if not can_discard():
+		notify(why_not_discard())
 		return
 	deck.play(index)
 	selected_card = -1
@@ -835,18 +886,26 @@ func discard_card(index: int) -> void:
 ## In the build phase you take your free cards from the draw pile, then buy more, up to
 ## your hand limit.
 func can_buy_draw() -> bool:
+	return why_not_buy_draw() == ""
+
+
+func why_not_buy_draw() -> String:
 	deck.hand_limit = hand_limit()
-	return phase == Phase.BUILD and (free_draws > 0 or money >= Balance.DRAW_COST) \
-		and deck.hand.size() < deck.hand_limit \
-		and not (deck.draw_pile.is_empty() and deck.discard_pile.is_empty())
+	var p := _phase_reason("Cards can be drawn")
+	if p != "":
+		return p
+	if deck.hand.size() >= deck.hand_limit:
+		return "Your hand is full (%d/%d). Play or discard a card first (select it and press Del)." % [deck.hand.size(), deck.hand_limit]
+	if deck.draw_pile.is_empty() and deck.discard_pile.is_empty():
+		return "There are no cards left to draw."
+	if free_draws > 0:
+		return ""
+	return _gold_reason(Balance.DRAW_COST, "Drawing a card")
 
 
 func buy_draw() -> void:
 	if not can_buy_draw():
-		if phase == Phase.BUILD and deck.hand.size() >= deck.hand_limit:
-			notify("Your hand is full")
-		elif phase == Phase.BUILD and money < Balance.DRAW_COST:
-			notify("Drawing a card costs %d gold" % Balance.DRAW_COST)
+		notify(why_not_buy_draw())
 		return
 	if free_draws > 0:
 		free_draws -= 1
@@ -859,26 +918,40 @@ func buy_draw() -> void:
 
 # --- Events ------------------------------------------------------------------
 
-func _event_valid(id: String, hex: Vector2i) -> bool:
+func _why_not_event(id: String, hex: Vector2i) -> String:
+	var event_name: String = Balance.EVENTS[id]["name"]
 	if id == "hoard" and _hoard_pool(null).is_empty():
-		return false
+		return "Your discard pile has nothing the Ancient Hoard could bring back. Play or discard some cards first."
 	if Balance.EVENTS[id]["target"] == "open":
-		return hex_map.can_place(hex)
-	if not hex_map.is_placed(hex):
-		return false
+		return why_not_place(hex)
+	if Balance.EVENTS[id]["target"] == "any":
+		return ""
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
 	match Balance.EVENTS[id]["target"]:
 		"lord":
-			return lord_at(hex) != null
+			if lord_at(hex) == null:
+				return "%s is played on a vassal's land. Pick a tile one of your lords holds." % event_name
 		"owned":
-			return hex_map.owner_of(hex) != HexMap.NO_OWNER and troop_castle_for(hex) != null
+			if hex_map.owner_of(hex) == HexMap.NO_OWNER:
+				return "%s is played on owned land, yours or a lord's. Claim this hex first, or pick another." % event_name
+			if troop_castle_for(hex) == null:
+				return "No castle stands to raise troops from this land. Build a castle first."
 		"castle":
-			return castle_at(hex) != null
+			if castle_at(hex) == null:
+				return "%s is played on a castle. Pick a castle tile." % event_name
 		"level":
-			return hex_map.terrain_at(hex) == Balance.EVENTS[id]["terrain"] and can_level_tile(hex, true)
+			var t: int = Balance.EVENTS[id]["terrain"]
+			if hex_map.terrain_at(hex) != t:
+				return "%s only works on %s." % [event_name, Terrain.NAMES[t].to_lower()]
+			return why_not_level_tile(hex, true)
 		"castle_level":
 			var c := castle_at(hex)
-			return c != null and can_upgrade(c, true)
-	return true
+			if c == null:
+				return "%s is played on a castle. Pick a castle tile." % event_name
+			return why_not_upgrade(c, true)
+	return ""
 
 
 func _play_event(id: String, hex: Vector2i) -> void:
@@ -1067,19 +1140,34 @@ func _resolve_calamity(id: String) -> void:
 ## Whether `id` can be built on this tile: owned, unimproved, allowed terrain, and the
 ## owner (you, or the lord from their own gold) can pay.
 func can_improve(id: String, hex: Vector2i) -> bool:
-	if phase != Phase.BUILD or not hex_map.is_placed(hex) or improvements.has(hex) or castle_at(hex) != null:
-		return false
+	return why_not_improve(id, hex) == ""
+
+
+func why_not_improve(id: String, hex: Vector2i) -> String:
+	var info: Dictionary = Balance.IMPROVEMENTS[id]
+	var p := _phase_reason("Improvements can be built")
+	if p != "":
+		return p
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	if improvements.has(hex):
+		return "This tile already has a %s. Each tile holds one improvement." % Balance.IMPROVEMENTS[improvements[hex]]["name"]
+	if castle_at(hex) != null:
+		return "Improvements can't go on a castle's tile. Pick the land around it."
 	var owner_id := hex_map.owner_of(hex)
 	if owner_id == HexMap.NO_OWNER:
-		return false
-	var info: Dictionary = Balance.IMPROVEMENTS[id]
+		return "Improvements go on owned land. Claim this hex, or grant it to a lord, first."
 	var t := hex_map.terrain_at(hex)
 	var allowed: Array = info["terrain"]
 	if allowed.is_empty() and not Terrain.is_passable(t):
-		return false
+		return "Nothing can be built on a mountain."
 	if not allowed.is_empty() and not allowed.has(t):
-		return false
-	return _owner_gold(owner_id) >= info["cost"]
+		var names: Array[String] = []
+		for a in allowed:
+			names.append(Terrain.NAMES[a].to_lower())
+		return "A %s can only go on %s." % [info["name"], " or ".join(names)]
+	return _gold_reason(info["cost"], "A %s" % info["name"], owner_id)
 
 
 func _owner_gold(owner_id: int) -> int:
@@ -1226,29 +1314,60 @@ func _champion_died(lord: Lord, card: Card) -> void:
 # --- Tile & castle actions (build phase) -------------------------------------
 
 func can_claim(hex: Vector2i) -> bool:
-	return phase == Phase.BUILD and hex_map.is_placed(hex) \
-		and hex_map.owner_of(hex) == HexMap.NO_OWNER \
-		and player_tile_count() < player_tile_cap() and money >= Balance.CLAIM_COST
+	return why_not_claim(hex) == ""
+
+
+func why_not_claim(hex: Vector2i) -> String:
+	var p := _phase_reason("Land can be claimed")
+	if p != "":
+		return p
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	var o := hex_map.owner_of(hex)
+	if o == HexMap.PLAYER:
+		return "You already hold this land."
+	if o != HexMap.NO_OWNER:
+		return "This land belongs to %s. Only unowned land can be claimed." % owner_name(o)
+	if player_tile_count() >= player_tile_cap():
+		return "You hold %d of %d land, your limit. Build another castle (+%d) or raise one to level %d (+%d) to hold more, or release land you don't need." % [
+			player_tile_count(), player_tile_cap(), Balance.CAP_PER_EXTRA_CASTLE,
+			Balance.CASTLE_MAX_LEVEL, Balance.CAP_PER_MAX_CASTLE]
+	return _gold_reason(Balance.CLAIM_COST, "Claiming land")
 
 
 func claim(hex: Vector2i) -> void:
-	if can_claim(hex):
-		money -= Balance.CLAIM_COST
-		hex_map.set_tile_owner(hex, HexMap.PLAYER)
-		sfx.play_ui("place")
-		state_changed.emit()
+	if not can_claim(hex):
+		notify(why_not_claim(hex))
+		return
+	money -= Balance.CLAIM_COST
+	hex_map.set_tile_owner(hex, HexMap.PLAYER)
+	sfx.play_ui("place")
+	state_changed.emit()
 
 
 func can_release(hex: Vector2i) -> bool:
-	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER and castle_at(hex) == null \
-		and money >= Balance.RELEASE_COST
+	return why_not_release(hex) == ""
+
+
+func why_not_release(hex: Vector2i) -> String:
+	var p := _phase_reason("Land can be released")
+	if p != "":
+		return p
+	if hex_map.owner_of(hex) != HexMap.PLAYER:
+		return "Only your own land can be released."
+	if castle_at(hex) != null:
+		return "A castle stands on this land, so it can't be released."
+	return _gold_reason(Balance.RELEASE_COST, "Releasing land")
 
 
 func release(hex: Vector2i) -> void:
-	if can_release(hex):
-		money -= Balance.RELEASE_COST
-		hex_map.set_tile_owner(hex, HexMap.NO_OWNER)
-		state_changed.emit()
+	if not can_release(hex):
+		notify(why_not_release(hex))
+		return
+	money -= Balance.RELEASE_COST
+	hex_map.set_tile_owner(hex, HexMap.NO_OWNER)
+	state_changed.emit()
 
 
 ## Lords whose territory touches this unowned tile.
@@ -1264,11 +1383,26 @@ func grantable_lords(hex: Vector2i) -> Array:
 
 
 func can_grant(hex: Vector2i, lord: Lord) -> bool:
-	return phase == Phase.BUILD and money >= Balance.GRANT_COST and grantable_lords(hex).has(lord)
+	return why_not_grant(hex, lord) == ""
+
+
+func why_not_grant(hex: Vector2i, lord: Lord) -> String:
+	var p := _phase_reason("Land can be granted")
+	if p != "":
+		return p
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	if hex_map.owner_of(hex) != HexMap.NO_OWNER:
+		return "This land already belongs to %s. Only unowned land can be granted." % owner_name(hex_map.owner_of(hex))
+	if not grantable_lords(hex).has(lord):
+		return "%s's land doesn't touch this hex. Lords can only be granted land next to what they hold." % lord.lord_name
+	return _gold_reason(Balance.GRANT_COST, "Granting land")
 
 
 func grant(hex: Vector2i, lord: Lord) -> void:
 	if not can_grant(hex, lord):
+		notify(why_not_grant(hex, lord))
 		return
 	money -= Balance.GRANT_COST
 	hex_map.set_tile_owner(hex, lord.id)
@@ -1276,31 +1410,66 @@ func grant(hex: Vector2i, lord: Lord) -> void:
 
 
 func can_build_castle(hex: Vector2i) -> bool:
-	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER \
-		and castle_at(hex) == null and Terrain.is_passable(hex_map.terrain_at(hex)) \
-		and not improvements.has(hex) and money >= Balance.CASTLE_BUILD_COST
+	return why_not_build_castle(hex) == ""
+
+
+func why_not_build_castle(hex: Vector2i) -> String:
+	var p := _phase_reason("Castles can be built")
+	if p != "":
+		return p
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	var o := hex_map.owner_of(hex)
+	if o == HexMap.NO_OWNER:
+		return "Castles go on your own land. Claim this hex first."
+	if o != HexMap.PLAYER:
+		return "This land belongs to %s. Castles go on your own land." % owner_name(o)
+	if castle_at(hex) != null:
+		return "There's already a castle here."
+	if not Terrain.is_passable(hex_map.terrain_at(hex)):
+		return "Castles can't be built on mountains. Pick open land."
+	if improvements.has(hex):
+		return "The %s here takes up the land. Castles need a tile without an improvement." % Balance.IMPROVEMENTS[improvements[hex]]["name"]
+	return _gold_reason(Balance.CASTLE_BUILD_COST, "A castle")
 
 
 func build_castle(hex: Vector2i) -> void:
-	if can_build_castle(hex):
-		money -= Balance.CASTLE_BUILD_COST
-		_create_castle(hex, HexMap.PLAYER, Balance.CASTLE_HP, false)
-		sfx.play_ui("coin")
-		state_changed.emit()
+	if not can_build_castle(hex):
+		notify(why_not_build_castle(hex))
+		return
+	money -= Balance.CASTLE_BUILD_COST
+	_create_castle(hex, HexMap.PLAYER, Balance.CASTLE_HP, false)
+	sfx.play_ui("coin")
+	state_changed.emit()
 
 
 ## `free`: ignore the gold cost (an upgrade card is paying).
 func can_upgrade(c: Castle, free := false) -> bool:
-	return phase == Phase.BUILD and c.alive and c.owner_id == HexMap.PLAYER \
-		and c.level < Balance.CASTLE_MAX_LEVEL and (free or money >= Balance.CASTLE_UPGRADE_COST)
+	return why_not_upgrade(c, free) == ""
+
+
+func why_not_upgrade(c: Castle, free := false) -> String:
+	var p := _phase_reason("Castles can be upgraded")
+	if p != "":
+		return p
+	if not c.alive:
+		return "That castle has fallen."
+	if c.owner_id != HexMap.PLAYER:
+		return "That's %s's castle. Lords upgrade their own castles with their gold." % owner_name(c.owner_id)
+	if c.level >= Balance.CASTLE_MAX_LEVEL:
+		return "This castle is already at the top level (%d)." % Balance.CASTLE_MAX_LEVEL
+	return "" if free else _gold_reason(Balance.CASTLE_UPGRADE_COST, "Upgrading the castle")
 
 
 func upgrade_castle(c: Castle) -> void:
-	if can_upgrade(c):
-		money -= Balance.CASTLE_UPGRADE_COST
-		_raise_castle(c)
-		sfx.play_ui("coin")
-		state_changed.emit()
+	if not can_upgrade(c):
+		notify(why_not_upgrade(c))
+		return
+	money -= Balance.CASTLE_UPGRADE_COST
+	_raise_castle(c)
+	sfx.play_ui("coin")
+	state_changed.emit()
 
 
 func _raise_castle(c: Castle) -> void:
@@ -1311,8 +1480,26 @@ func _raise_castle(c: Castle) -> void:
 
 ## Your own land, below max level, without a castle (castle tiles upgrade the castle).
 func can_level_tile(hex: Vector2i, free := false) -> bool:
-	return phase == Phase.BUILD and hex_map.owner_of(hex) == HexMap.PLAYER \
-		and _tile_upgradable(hex) and (free or money >= Balance.TILE_UPGRADE_COST)
+	return why_not_level_tile(hex, free) == ""
+
+
+func why_not_level_tile(hex: Vector2i, free := false) -> String:
+	var p := _phase_reason("Land can be upgraded")
+	if p != "":
+		return p
+	var unexplored := _unexplored_reason(hex)
+	if unexplored != "":
+		return unexplored
+	var o := hex_map.owner_of(hex)
+	if o == HexMap.NO_OWNER:
+		return "Only your own land can be upgraded. Claim this hex first."
+	if o != HexMap.PLAYER:
+		return "That's %s's land. Lords upgrade their own land with their gold." % owner_name(o)
+	if castle_at(hex) != null:
+		return "This tile has a castle. Upgrade the castle instead."
+	if hex_map.level_of(hex) >= Balance.TILE_MAX_LEVEL:
+		return "This land is fully upgraded (level %d/%d)." % [Balance.TILE_MAX_LEVEL, Balance.TILE_MAX_LEVEL]
+	return "" if free else _gold_reason(Balance.TILE_UPGRADE_COST, "Upgrading land")
 
 
 ## Owned land below max level, without a castle (castle tiles upgrade the castle).
@@ -1362,11 +1549,43 @@ func _level_value(hex: Vector2i) -> float:
 
 
 func level_tile(hex: Vector2i) -> void:
-	if can_level_tile(hex):
-		money -= Balance.TILE_UPGRADE_COST
-		_raise_tile(hex)
-		sfx.play_ui("coin")
-		state_changed.emit()
+	if not can_level_tile(hex):
+		notify(why_not_level_tile(hex))
+		return
+	money -= Balance.TILE_UPGRADE_COST
+	_raise_tile(hex)
+	sfx.play_ui("coin")
+	state_changed.emit()
+
+
+# --- Why not -----------------------------------------------------------------
+# Every refusal says what's in the way and how to get past it. Each why_not_* returns
+# "" when the action is allowed; its can_* is just a test for "".
+
+## Build-phase-only actions: `action` reads like "Land can be claimed".
+func _phase_reason(action: String) -> String:
+	match phase:
+		Phase.BUILD:
+			return ""
+		Phase.WAVE:
+			return "%s only between waves. Wait for this wave to end." % action
+	return "The game is over. Start a new game from the menu (Esc)."
+
+
+## "" if `payer` (you or a lord) can afford `cost`; else what it costs and what they have.
+func _gold_reason(cost: int, what: String, payer: int = HexMap.PLAYER) -> String:
+	var have := _owner_gold(payer)
+	if have >= cost:
+		return ""
+	if payer == HexMap.PLAYER:
+		return "%s costs %d gold and you have %d. You earn gold from your land at the start of each build phase." % [what, cost, have]
+	return "%s costs %d gold and %s has %d. Lords earn gold from their land each build phase." % [what, cost, owner_name(payer), have]
+
+
+func _unexplored_reason(hex: Vector2i) -> String:
+	if hex_map.is_placed(hex):
+		return ""
+	return "That hex is unexplored. Play a land card on it first."
 
 
 func _raise_tile(hex: Vector2i) -> void:
@@ -1428,6 +1647,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			start_wave()
 		elif key == KEY_X:
 			clear_selected_orders()
+		elif STANCE_KEYS.has(key):
+			set_selected_stance(STANCE_KEYS[key])
 		elif (key == KEY_DELETE or key == KEY_BACKSPACE) and selected_card >= 0:
 			discard_card(selected_card)
 		elif key == KEY_C:
@@ -1482,16 +1703,30 @@ func _right_click(world: Vector2) -> void:
 		return
 	if phase != Phase.WAVE:
 		return
-	var refused := false
+	var dest := why_not_destination(hex_map.hex_at(world))
+	if dest != "":
+		notify(dest)
+		return
+	var refused := 0
 	for u in selected_units:
 		if u.owner_id > 0:
 			var lord: Lord = lords.get(u.owner_id)
 			if lord == null or (lord.command_time_left <= 0.0 and not crusading()):
-				refused = true
+				refused += 1
 				continue
 		u.give_order(world)
-	if refused:
-		notify("Some vassal troops have no command time left")
+	if refused > 0:
+		notify("%d vassal troop%s ignored you: your command time with their lord has run out. Play Favor for more time, or Crusade to command every vassal this wave." % [
+			refused, "" if refused == 1 else "s"])
+
+
+## Why troops can't be sent to `hex` ("" if they can): only explored, open ground.
+func why_not_destination(hex: Vector2i) -> String:
+	if not hex_map.is_placed(hex):
+		return "Troops only go where you've explored. Play a land card there first."
+	if not hex_map.is_passable_hex(hex):
+		return "Troops can't stand on mountains. Pick open ground."
+	return ""
 
 
 ## Build phase: send the selected troops to wait at a spot, in a loose cluster. Vassal
@@ -1499,8 +1734,9 @@ func _right_click(world: Vector2) -> void:
 ## the troops at a castle or clear them (X).
 func _post_selected(world: Vector2) -> void:
 	var hex := hex_map.hex_at(world)
-	if not hex_map.is_passable_hex(hex):
-		notify("Troops can't stand there")
+	var dest := why_not_destination(hex)
+	if dest != "":
+		notify(dest)
 		return
 	var posted := 0
 	var refused := 0
@@ -1514,7 +1750,7 @@ func _post_selected(world: Vector2) -> void:
 		for tries in 64:
 			var p := world + Vector2.RIGHT.rotated(slot * 2.4) * sqrt(slot) * 9.0
 			slot += 1
-			if hex_map.is_passable_at(p):
+			if hex_map.is_passable_at(p, true):
 				spot = p
 				break
 		u.post = spot
@@ -1523,7 +1759,37 @@ func _post_selected(world: Vector2) -> void:
 	if posted > 0:
 		notify("%d troops posted" % posted)
 	if refused > 0:
-		notify("Vassal troops can only be posted on their lord's land")
+		notify("%d vassal troop%s stayed put: vassals can only be posted on their own lord's land." % [
+			refused, "" if refused == 1 else "s"])
+
+
+## Hotkeys for the stances of the selected troops.
+const STANCE_KEYS := {
+	KEY_Q: Unit.Stance.AGGRESSIVE, KEY_E: Unit.Stance.DEFENSIVE,
+	KEY_R: Unit.Stance.STAND_GROUND, KEY_T: Unit.Stance.NO_ATTACK,
+}
+
+
+## Sets the stance of your own selected troops (vassal troops fight their lord's way).
+func set_selected_stance(stance: int) -> void:
+	if selected_units.is_empty():
+		notify("Select some of your troops first: click one, or drag a box around several.")
+		return
+	var changed := 0
+	var vassal := 0
+	for u in selected_units:
+		if u.owner_id == HexMap.PLAYER:
+			u.stance = stance
+			u.target = null
+			changed += 1
+		else:
+			vassal += 1
+	if changed > 0:
+		notify("%d troop%s: %s" % [changed, "" if changed == 1 else "s", Unit.STANCE_NAMES[stance]])
+	if vassal > 0:
+		notify("%d vassal troop%s kept their stance: vassals fight their lord's way. Stances are for your own troops." % [
+			vassal, "" if vassal == 1 else "s"])
+	state_changed.emit()
 
 
 func clear_selected_orders() -> void:
@@ -1595,12 +1861,14 @@ func _select_hex(hex: Vector2i, on: bool) -> void:
 
 
 func _update_hover() -> void:
+	hover_reason = ""
 	var world := camera.ground_point(get_viewport().get_mouse_position())
 	var h := hex_map.hex_at(world) if world != Vector2.INF else Vector2i(9999, 9999)
 	var state: int = HexMap.Hover.NONE
 	if world != Vector2.INF and hex_map.is_in_bounds(h):
 		if selected_card >= 0:
-			state = HexMap.Hover.VALID if card_valid_at(selected_card, h) else HexMap.Hover.INVALID
+			hover_reason = why_not_card(selected_card, h)
+			state = HexMap.Hover.VALID if hover_reason == "" else HexMap.Hover.INVALID
 		else:
 			state = HexMap.Hover.NEUTRAL
 	hex_map.set_hover(h, state)

@@ -38,6 +38,8 @@ func _run() -> void:
 	await _test_no_mountain_slots()
 	print("== trapped on mountains")
 	await _test_mountain_traps()
+	print("== clear rules: refusals, fog, stances")
+	await _test_clear_rules()
 	print("== 3d view")
 	await _test_view()
 	print("\n%d checks, %d failures" % [_checks, _failures])
@@ -899,6 +901,100 @@ func _test_mountain_traps() -> void:
 	check(map.is_passable_at(game.home_castle.position + waiter.idle_offset), "a waiting spot on a new mountain moves")
 	check(poster.post == Vector2.INF or map.is_passable_at(poster.post), "a post on a new mountain is dropped")
 	check(not marcher.has_order or map.is_passable_at(marcher.order_point), "an order into a new mountain is dropped")
+	game.queue_free()
+	await process_frame
+
+
+## Refusals explain themselves; nobody fights or walks where they shouldn't in the fog;
+## stances change who your troops answer.
+func _test_clear_rules() -> void:
+	var game: Game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	await process_frame
+	await process_frame
+	var map := game.hex_map
+	var fog := Vector2i(9999, 9999)
+	var unowned := Vector2i(9999, 9999)
+	for h in HexCoord.in_radius(HexMap.HOME, map.map_radius):
+		if fog.x == 9999 and map.can_place(h):
+			fog = h
+		elif unowned.x == 9999 and map.can_place(h) and HexCoord.distance(h, fog) > 2:
+			unowned = h
+	map.place_tile(unowned, Terrain.Type.PLAINS)
+	# Every refusal says why.
+	check(game.why_not_claim(fog).contains("unexplored"), "claiming fog: says it's unexplored")
+	check(game.why_not_build_castle(HexMap.HOME).contains("already a castle"), "a second castle on a castle tile: says why")
+	var gold := game.money
+	game.money = 0
+	check(game.why_not_claim(unowned).contains("you have 0"), "claiming without gold: says the cost and what you have")
+	game.claim(unowned)
+	check(game.message.contains("you have 0"), "a refused claim shows its reason")
+	game.money = gold
+	check(game.why_not_claim(unowned) == "", "an allowed claim has no reason")
+	# Troops only go to explored ground.
+	check(game.why_not_destination(fog).contains("explored"), "troops can't be sent into the fog")
+	check(map.find_path(map.hex_center(HexMap.HOME), map.hex_center(fog), true).is_empty(), "explored-only paths don't enter the fog")
+	check(not map.find_path(map.hex_center(HexMap.HOME), map.hex_center(fog)).is_empty(), "fog paths do")
+	# An enemy can't strike from the fog; once out of it, it can't go back.
+	var edge := Vector2i(9999, 9999)
+	for n in HexCoord.neighbors(fog):
+		if map.is_placed(n) and map.is_passable_hex(n):
+			edge = n
+	var friend := game._spawn_friendly(Balance.UnitType.HEAVY, game.home_castle, HexMap.HOME)
+	friend.stance = Unit.Stance.NO_ATTACK
+	var border := (map.hex_center(fog) + map.hex_center(edge)) * 0.5
+	var dir := (map.hex_center(edge) - map.hex_center(fog)).normalized()
+	friend.position = border + dir * 6.0
+	var foe := game.spawn_enemy(Balance.UnitType.HEAVY, border - dir * 6.0)
+	check(not map.is_placed(foe.hex()) and map.is_placed(friend.hex()), "(setup) foe in the fog, friend on explored land, in reach")
+	foe.target = friend
+	var hp := friend.hp
+	var was := foe.position
+	foe._act(1.0 / 60.0)
+	check(friend.hp == hp, "an enemy in the fog doesn't strike")
+	check(foe.position.distance_to(friend.position) < was.distance_to(friend.position), "an enemy in reach but still in the fog closes in")
+	check(not foe.explored_only(), "an enemy still in the fog may move through it")
+	foe.position = friend.position - dir * 4.0
+	foe._attack_timer = 0.0
+	foe._physics_process(1.0 / 60.0)
+	check(friend.hp < hp, "an enemy on explored land strikes")
+	check(foe.explored_only(), "an enemy that left the fog can't go back into it")
+	foe.die()
+	# A soldier holding the very edge of explored land doesn't keep an enemy stuck in the
+	# fog just outside (crowd spacing would hold it there, in reach but unable to strike).
+	var holder := game._spawn_friendly(Balance.UnitType.HEAVY, game.home_castle, HexMap.HOME)
+	holder.stance = Unit.Stance.NO_ATTACK
+	holder.position = border + dir * 3.0
+	holder.post = holder.position
+	var lurker := game.spawn_enemy(Balance.UnitType.HEAVY, border - dir * 13.0)
+	lurker.target = holder
+	var holder_hp := holder.hp
+	for i in 60 * 3:
+		await physics_frame
+	check(holder.hp < holder_hp, "an enemy can't be held in the fog by a soldier at the border")
+	lurker.die()
+	holder.die()
+	# Stances.
+	game.money = 999
+	var near := game.spawn_enemy(Balance.UnitType.LIGHT, game.home_castle.position + Vector2(60, 0))
+	var far := game.spawn_enemy(Balance.UnitType.LIGHT, game.home_castle.position + Vector2(map.hex_size * sqrt(3.0) * 3.0, 0))
+	near.spotted = true
+	far.spotted = true
+	var guard := game._spawn_friendly(Balance.UnitType.LIGHT, game.home_castle, HexMap.HOME)
+	check(guard._wants_target(near) and guard._wants_target(far), "aggressive: answers enemies 1 and 3 hexes out")
+	game._set_selected_units([guard])
+	game.set_selected_stance(Unit.Stance.DEFENSIVE)
+	check(guard.stance == Unit.Stance.DEFENSIVE, "the stance hotkey sets the selected troops' stance")
+	check(guard._wants_target(near) and not guard._wants_target(far), "defensive: answers 1 hex out, not 3")
+	guard.stance = Unit.Stance.STAND_GROUND
+	guard.position = near.position + Vector2(-60, 0)
+	check(not guard._wants_target(near), "stand ground: ignores an enemy out of reach")
+	guard.position = near.position + Vector2(-18, 0)
+	check(guard._wants_target(near), "stand ground: fights an enemy in reach")
+	guard.stance = Unit.Stance.NO_ATTACK
+	check(not guard._wants_target(near), "no attack: fights no one")
+	guard.take_damage(0.1, near)
+	check(guard.target == null, "no attack: doesn't strike back when hit")
 	game.queue_free()
 	await process_frame
 
