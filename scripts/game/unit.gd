@@ -7,8 +7,17 @@ extends Node2D
 ## Under a direct order, "nearest" is measured from the order point.
 
 enum Side { FRIENDLY, ENEMY }
+## How your own troops fight (decided Dec 4). Vassal troops always fight their lord's
+## way (AGGRESSIVE, leashed to the lord's land).
+##   AGGRESSIVE: answer any spotted enemy within RESPONSE_RADIUS hexes of the post or castle.
+##   DEFENSIVE: only within DEFENSIVE_LEASH_HEXES of the post or castle, then go back.
+##   STAND_GROUND: never move on their own; fight only what comes into reach.
+##   NO_ATTACK: never fight, even when hit; for pulling troops back.
+enum Stance { AGGRESSIVE, DEFENSIVE, STAND_GROUND, NO_ATTACK }
+const STANCE_NAMES := ["Aggressive", "Defensive", "Stand ground", "No attack"]
 
-const ENEMY_COLOR := Color("d04a3a")
+## Invaders wear black (no lord colour is this dark).
+const ENEMY_COLOR := Color("222226")
 
 var game: Game
 var side: int = Side.FRIENDLY
@@ -28,6 +37,10 @@ var speed := 50.0
 var color := Color.WHITE
 var letter := "?"
 var alive := true
+## Enemies: set once they first stand on explored land. From then on they can't go back
+## into the fog (see explored_only).
+var left_fog := false
+var stance: int = Stance.AGGRESSIVE
 var selected := false
 ## Enemies are only visible (and only targeted by friendlies) while on a placed tile.
 var spotted := true
@@ -148,8 +161,8 @@ func take_damage(amount: float, attacker: Unit) -> void:
 	# Our target may have been freed since we last thought; forget it.
 	if not _target_alive():
 		target = null
-	# Retaliate if we weren't already fighting a soldier.
-	if attacker != null and attacker.alive and not (target is Unit) and not has_order:
+	# Retaliate if we weren't already fighting a soldier (and are allowed to fight).
+	if attacker != null and attacker.alive and not (target is Unit) and not has_order and stance != Stance.NO_ATTACK:
 		target = attacker
 
 
@@ -173,17 +186,25 @@ func _physics_process(delta: float) -> void:
 	_retarget_timer -= delta
 	_flash -= delta
 	if side == Side.ENEMY:
+		if not left_fog and game.hex_map.is_placed(hex()):
+			left_fog = true
 		_think_enemy()
 	else:
 		_think_friendly()
 	_act(delta)
 	if side == Side.ENEMY:
 		_reveal_timer -= delta
-		# Spotted on placed land, or briefly after attacking (even from the fog).
+		# Spotted on placed land, or briefly after attacking.
 		var now_spotted := game.hex_map.is_placed(hex()) or _reveal_timer > 0.0
 		if now_spotted != spotted:
 			spotted = now_spotted
 			visible = spotted
+
+
+## Whether this soldier is kept out of the fog: your troops always, enemies once they've
+## stepped out of it.
+func explored_only() -> bool:
+	return side == Side.FRIENDLY or left_fog
 
 
 func _target_alive() -> bool:
@@ -216,11 +237,20 @@ func _think_friendly() -> void:
 ## Whether this friendly is allowed to fight `e` right now.
 ## Player troops defend all territory near their castle; vassals only their lord's land.
 func _wants_target(e: Unit) -> bool:
+	if stance == Stance.NO_ATTACK:
+		return false
+	if stance == Stance.STAND_GROUND:
+		return e.spotted and e.position.distance_to(position) <= Balance.ATTACK_RANGE + Balance.UNIT_RADIUS * 2.0
 	if has_order:
 		return e == target or e.position.distance_to(order_point) <= Balance.ORDER_TARGET_RADIUS
 	if home_castle == null or not is_instance_valid(home_castle):
 		return false
 	var eh := e.hex()
+	if owner_id == HexMap.PLAYER and stance == Stance.DEFENSIVE:
+		var anchor := post if post != Vector2.INF else home_castle.position
+		var hex_step := game.hex_map.hex_size * sqrt(3.0)
+		var reach := (Balance.DEFENSIVE_LEASH_HEXES + (0.5 if e == target else 0.0)) * hex_step
+		return e.spotted and e.position.distance_to(anchor) <= reach
 	if owner_id == HexMap.PLAYER:
 		var leash := Balance.RESPONSE_RADIUS + (2 if e == target else 0)
 		var center := game.hex_map.hex_at(post) if post != Vector2.INF else home_castle.hex
@@ -253,7 +283,7 @@ func _think_enemy() -> void:
 			# Wreck improvements on the way.
 			target = _nearby_improvement()
 		elif target == null:
-			target = game.nearest_reachable_castle(position)
+			target = game.nearest_reachable_castle(position, explored_only())
 			if target == null:
 				# Every castle is walled off by mountains: this enemy gives up and leaves the field.
 				die()
@@ -295,7 +325,8 @@ func _pick_target(candidates: Array, ref: Vector2) -> Node2D:
 ## Can we walk to `other` at all (mountains permitting)?
 func _reachable(other: Node2D) -> bool:
 	var map := game.hex_map
-	return map.segment_passable(position, other.position) or not map.find_path(position, other.position).is_empty()
+	var eo := explored_only()
+	return map.segment_passable(position, other.position, eo) or not map.find_path(position, other.position, eo).is_empty()
 
 
 ## True if another soldier stands on the straight line between us and `other`.
@@ -316,32 +347,46 @@ func _act(delta: float) -> void:
 	_drop_blocked_goals()
 	var goal := Vector2.ZERO
 	var reach := 4.0
+	var close_in := false
 	if target != null:
 		goal = target.position
 		reach = Balance.ATTACK_RANGE + (Castle.RADIUS if target is Castle else (Improvement.RADIUS if target is Improvement else 0.0))
 		if position.distance_to(goal) <= reach:
-			if _attack_timer <= 0.0:
-				_strike()
+			if game.hex_map.is_placed(hex()):
+				if _attack_timer <= 0.0:
+					_strike()
+				return
+			# No attacking out of the fog (decided Dec 4): an enemy in reach but still in
+			# the fog keeps coming until it stands on explored land. It heads for the middle
+			# of the target's hex: a soldier at the border would otherwise keep it (by crowd
+			# spacing) just outside, in the fog, forever.
+			close_in = true
+			goal = game.hex_map.hex_center(game.hex_map.hex_at(target.position))
+		if stance == Stance.STAND_GROUND and not has_order:
 			return
 	elif has_order:
 		goal = order_point
+	elif stance == Stance.STAND_GROUND:
+		# Holds wherever it stands until you order it elsewhere.
+		return
 	elif side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive:
 		goal = post if post != Vector2.INF else home_castle.position + idle_offset
 	else:
 		return
-	if position.distance_to(goal) > reach:
+	if close_in or position.distance_to(goal) > reach:
 		_move_toward(goal, delta)
 
 
 ## Second check against mountains (decided Dec 3): a mountain can land where soldiers
-## stand (fog counts as open ground), and a corner can be clipped. Ordinary movement
-## refuses any step onto a mountain, so a soldier inside one would never get out:
-## walk straight to the nearest open hex instead, ignoring the terrain until clear.
+## stand, and a corner can be clipped. Ordinary movement refuses any step onto a
+## mountain (or into the fog, for those kept out of it), so a soldier inside one would
+## never get out: walk straight to the nearest open hex instead, ignoring the terrain.
 func _walk_out_of_mountain(delta: float) -> bool:
 	var map := game.hex_map
-	if map.is_passable_at(position):
+	var eo := explored_only()
+	if map.is_passable_at(position, eo):
 		return false
-	var exit := map.nearest_open_center(position)
+	var exit := map.nearest_open_center(position, eo)
 	if exit == Vector2.INF:
 		return false
 	var dir := exit - position
@@ -353,16 +398,17 @@ func _walk_out_of_mountain(delta: float) -> bool:
 	return true
 
 
-## A waiting spot, post or order that a mountain has since covered is unreachable:
-## move the waiting spot, and drop the post or order.
+## A waiting spot, post or order that a mountain has since covered (or that lies in the
+## fog) is unreachable: move the waiting spot, and drop the post or order.
 func _drop_blocked_goals() -> void:
 	var map := game.hex_map
-	if has_order and not map.is_passable_at(order_point):
+	var eo := explored_only()
+	if has_order and not map.is_passable_at(order_point, eo):
 		clear_order()
-	if post != Vector2.INF and not map.is_passable_at(post):
+	if post != Vector2.INF and not map.is_passable_at(post, eo):
 		post = Vector2.INF
 	if side == Side.FRIENDLY and home_castle != null and is_instance_valid(home_castle) and home_castle.alive \
-			and not map.is_passable_at(home_castle.position + idle_offset):
+			and not map.is_passable_at(home_castle.position + idle_offset, true):
 		idle_offset = game.idle_slot(home_castle)
 
 
@@ -385,6 +431,7 @@ func _strike() -> void:
 
 func _move_toward(goal: Vector2, delta: float) -> void:
 	var map := game.hex_map
+	var eo := explored_only()
 	var next := goal
 	_strict_timer -= delta
 	var strict := _strict_timer > 0.0
@@ -395,11 +442,11 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 	var tol := map.hex_size * 0.25
 	if strict or _line_check_timer <= 0.0 or _clear_goal.distance_squared_to(goal) > tol * tol:
 		_line_check_timer = 0.5
-		_clear_goal = goal if not strict and map.segment_passable(position, goal) else Vector2.INF
+		_clear_goal = goal if not strict and map.segment_passable(position, goal, eo) else Vector2.INF
 	if _clear_goal == Vector2.INF:
 		_repath_timer -= delta
 		if _path.is_empty() or _repath_timer <= 0.0 or _path_goal.distance_to(goal) > map.hex_size * 0.5:
-			_path = map.find_path(position, goal)
+			_path = map.find_path(position, goal, eo)
 			_path_goal = goal
 			_repath_timer = 0.5
 			if _path.is_empty():
@@ -417,7 +464,7 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 		if look:
 			_shortcut_timer = 0.2
 		while _path.size() > 1 and (position.distance_to(_path[0]) < 6.0 \
-				or (look and map.segment_passable(position, _path[1]))):
+				or (look and map.segment_passable(position, _path[1], eo))):
 			_path.remove_at(0)
 		next = _path[0]
 	else:
@@ -429,7 +476,7 @@ func _move_toward(goal: Vector2, delta: float) -> void:
 	var step := minf(speed * Balance.TERRAIN_SPEED.get(map.terrain_at(hex()), 1.0) * delta, dist)
 	_facing = dir / dist
 	var new_pos := position + _facing * step
-	if map.is_passable_at(new_pos):
+	if map.is_passable_at(new_pos, eo):
 		position = new_pos
 	else:
 		# Clipped a mountain corner the coarse line check missed: fall back to our own hex
@@ -528,9 +575,6 @@ func _build_model() -> void:
 		label.pixel_size = 0.004
 		label.position = Vector3(0, MODEL_TOPS[type] + 0.3, 0)
 		_view.add_child(label)
-	if side == Side.ENEMY:
-		# Enemies wear a dark crest so they read apart from red lords at a glance.
-		View3D.part(_body, View3D.box(Vector3(0.18, 0.04, 0.03)), View3D.mat(Color("2a1a1a")), Vector3(0, MODEL_TOPS[type], 0))
 
 
 func _process(delta: float) -> void:

@@ -93,6 +93,9 @@ const ATTACK_RANGE := 20.0
 const ENEMY_ENGAGE_RANGE := 70.0
 ## OPEN: response radius. Player troops respond to spotted enemies within this many hexes of their castle.
 const RESPONSE_RADIUS := 4
+## Decided (Dec 4): a Defensive soldier answers enemies within this many hexes of its
+## post (or castle), then goes back. Aggressive soldiers use RESPONSE_RADIUS.
+const DEFENSIVE_LEASH_HEXES := 1.5
 ## DECIDED: vassals chase at most this many hexes beyond their lord's land.
 const VASSAL_LEASH_HEXES := 1
 ## When directed, troops look for targets within this many pixels of the order point.

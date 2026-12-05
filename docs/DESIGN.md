@@ -21,7 +21,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - **Decided:** The playable area has a fixed edge; waves spawn there.
 - **Decided:** Terrain is tracked per hex, but units move fluidly across hexes (not hex-to-hex steps).
 - **Decided:** Mountains block movement. Placing them is how the player shapes enemy approaches.
-- **Open:** How does unexplored fog behave for movement — open ground? (If yes, exploring toward danger becomes a way to build walls.)
+- **Decided (Dec 4):** Fog is open ground only for enemies marching in from the edge. Once an enemy stands on explored land it can't go back into the fog, and nobody attacks from the fog: an enemy in reach but still in the fog keeps coming until it stands on explored land. Your troops (and vassals') never enter the fog, and can only be ordered or posted onto explored, open ground.
 
 ### Tile states
 
@@ -71,7 +71,7 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - **Decided:** Enemies spawn at the map edge and move directly toward the nearest castle.
 - **Decided:** Enemies are **spotted** when they enter a placed, visible tile. Once spotted, nearby troops respond.
 - **Decided:** Vassal troops only defend their lord's territory. Player troops defend all territory.
-- **Open:** What "nearby" means for responders. (Proposal: vassals respond to anything in their lord's territory; player troops respond within a radius of their castle.)
+- **Decided:** Vassals respond to anything on their lord's land (see the vassal leash). Your troops respond according to their stance (below).
 
 ## Player command
 
@@ -80,6 +80,12 @@ The core tension: lords on the frontier are buffer states. Enemies march on the 
 - **Decided:** The player can take command of vassal troops and give them targets, but only for a limited time.
 - **Decided:** When directed, selected troops measure "closest target" from the point they were directed at.
 - **Open:** How the time limit works — per wave, cooldown, resource.
+- **Decided (Dec 4): stances** for your own troops (vassal troops always fight their lord's way). Set with buttons when troops are selected, or Q/E/R/T:
+  - **Aggressive** (default): answer spotted enemies within 4 hexes of the post or castle.
+  - **Defensive:** only within 1.5 hexes of the post or castle, then go back. (When rivers exist: defensive troops won't cross them.)
+  - **Stand ground:** never move on their own; fight only what comes into reach. An order moves them, and they hold where it leaves them.
+  - **No attack:** never fight, even when hit. For pulling troops back.
+- **Decided (Dec 4): every refusal explains itself.** Anything you can't do (claim, grant, build, upgrade, play a card, draw, discard, order or post troops) says what's in the way and how to get past it: in the tooltip of a disabled button, beside the cursor while aiming a card, and as a message if you click anyway.
 
 ## Combat
 
@@ -147,13 +153,13 @@ Rules the prototype needed to be playable. Each is in `scripts/data/balance.gd` 
 | Ancient Hoard | Decided Dec 3: play anywhere in the build phase; five random cards from the discard pile (never calamities) are laid out and you take one into your hand. Nothing else can be played, and the wave can't start, until you choose. Two in the deck. |
 | Deck mix | 96 land (36 plains, 24 hills, 24 woods, 12 mountains; doubled Dec 3), 11 characters (one per trait), 22 events (5 Scout, 2 Ancient Hoard), 5 calamities, 11 improvements (1 Reliquary): 145 cards. Land is the most common card, characters rare (decided); counts are placeholders. |
 | Draws | Open with 5; 2 free per later build phase (click the draw pile to take them), up to the hand limit (8, +1 per reliquary). Discard reshuffles when the deck runs out. |
-| Fog & movement | Unexplored fog is open ground. Only placed mountains block. |
-| Response radius | Player troops respond to spotted enemies within 4 hexes of their castle. |
+| Fog & movement | Fog is open ground for enemies until they first stand on explored land; then it's closed to them. Your troops never enter it. Mountains block everyone. Nobody attacks from the fog. |
+| Response radius | Aggressive troops respond to spotted enemies within 4 hexes of their post or castle; defensive ones within 1.5 hexes. |
 | Defender in a split fight | The friendly side's hex (the side holding the land). |
 | Vassal command limit | 12s of direct command per lord per wave, draining only while their troops are under your orders. |
 | **Castles shoot** | Castles fire at the nearest spotted enemy in range. Added because defenders otherwise lose every even fight. |
 | **Siege is slow** | Soldiers deal half damage to castles. |
-| **Attacking reveals** | An enemy that strikes is spotted for 2s even in fog — otherwise enemies could grind a castle down from an adjacent fog hex, unseen and unanswered. |
+| **Attacking reveals** | An enemy that strikes is spotted for 2s. (Before Dec 4 this let you answer enemies grinding a castle from an adjacent fog hex; now nobody attacks from the fog at all.) |
 | Unreachable castles | If mountains wall off every castle, enemies give up and leave the field (so a wave can always end). |
 | Wave sizes | Enemies in wave w: 2 + 2w + ⌊0.3·w²⌋ (4 at wave 1, 24 at wave 6, 69 at wave 12), one spawn every 0.15 s. Decided (Dec 3): after wave 12, +3 enemies per wave and enemies 2% tougher (HP and damage) per wave: 93 at ×1.16 by wave 20, 123 at ×1.36 by wave 30, 183 at ×1.76 by wave 50. Retuned for land-raised armies: a scripted smart bot wins about half its runs; a naive one falls around wave 8. Type mix unchanged. |
 

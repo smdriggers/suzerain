@@ -47,6 +47,9 @@ var selected_hex := Vector2i.ZERO
 var has_selection := false
 
 var _astar := AStar2D.new()
+## The same graph with only explored, open hexes enabled: for soldiers who may not
+## enter the fog (your troops, and enemies once they've stepped out of it).
+var _astar_explored := AStar2D.new()
 var _ids: Dictionary = {}
 
 var _view: Node3D
@@ -65,10 +68,13 @@ func _init() -> void:
 	for i in hexes.size():
 		_ids[hexes[i]] = i
 		_astar.add_point(i, HexCoord.to_pixel(hexes[i], hex_size))
+		_astar_explored.add_point(i, HexCoord.to_pixel(hexes[i], hex_size))
+		_astar_explored.set_point_disabled(i, true)
 	for h in hexes:
 		for n in HexCoord.neighbors(h):
 			if _ids.has(n):
 				_astar.connect_points(_ids[h], _ids[n])
+				_astar_explored.connect_points(_ids[h], _ids[n])
 
 
 # --- Queries -----------------------------------------------------------------
@@ -126,45 +132,50 @@ func can_place(hex: Vector2i) -> bool:
 	return false
 
 
-## Unexplored fog counts as open ground (OPEN design question — placeholder).
-func is_passable_hex(hex: Vector2i) -> bool:
+## Fog is open ground for enemies marching in from the edge. `explored_only` (decided
+## Dec 4) is for everyone else: your troops never enter the fog, and an enemy that has
+## stepped onto explored land can't go back into it.
+func is_passable_hex(hex: Vector2i, explored_only := false) -> bool:
 	if not is_in_bounds(hex):
 		return false
-	return not tiles.has(hex) or Terrain.is_passable(tiles[hex])
+	if not tiles.has(hex):
+		return not explored_only
+	return Terrain.is_passable(tiles[hex])
 
 
-func is_passable_at(pos: Vector2) -> bool:
-	return is_passable_hex(hex_at(pos))
+func is_passable_at(pos: Vector2, explored_only := false) -> bool:
+	return is_passable_hex(hex_at(pos), explored_only)
 
 
 ## The centre of the nearest passable hex to `pos` (within 3 hexes), or INF if none.
-func nearest_open_center(pos: Vector2) -> Vector2:
+func nearest_open_center(pos: Vector2, explored_only := false) -> Vector2:
 	var best := Vector2.INF
 	for h in HexCoord.in_radius(hex_at(pos), 3):
-		if is_passable_hex(h) and pos.distance_to(hex_center(h)) < pos.distance_to(best):
+		if is_passable_hex(h, explored_only) and pos.distance_to(hex_center(h)) < pos.distance_to(best):
 			best = hex_center(h)
 	return best
 
 
-func segment_passable(a: Vector2, b: Vector2) -> bool:
+func segment_passable(a: Vector2, b: Vector2, explored_only := false) -> bool:
 	var steps := maxi(1, ceili(a.distance_to(b) / (hex_size * 0.25)))
 	for i in steps + 1:
-		if not is_passable_at(a.lerp(b, float(i) / steps)):
+		if not is_passable_at(a.lerp(b, float(i) / steps), explored_only):
 			return false
 	return true
 
 
 ## Waypoints from `from` to `to` through passable hexes; empty if unreachable.
-func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
+func find_path(from: Vector2, to: Vector2, explored_only := false) -> PackedVector2Array:
 	var a := hex_at(from)
 	var b := hex_at(to)
 	if not _ids.has(a) or not _ids.has(b):
 		return PackedVector2Array()
 	var ia: int = _ids[a]
 	var ib: int = _ids[b]
-	if _astar.is_point_disabled(ia) or _astar.is_point_disabled(ib):
+	var graph := _astar_explored if explored_only else _astar
+	if graph.is_point_disabled(ia) or graph.is_point_disabled(ib):
 		return PackedVector2Array()
-	var path := _astar.get_point_path(ia, ib)
+	var path := graph.get_point_path(ia, ib)
 	if not path.is_empty():
 		path.append(to)
 	return path
@@ -177,6 +188,7 @@ func place_tile(hex: Vector2i, terrain: int, tile_owner: int = NO_OWNER) -> void
 	owners[hex] = tile_owner
 	if _ids.has(hex):
 		_astar.set_point_disabled(_ids[hex], not Terrain.is_passable(terrain))
+		_astar_explored.set_point_disabled(_ids[hex], not Terrain.is_passable(terrain))
 
 
 func set_tile_owner(hex: Vector2i, id: int) -> void:

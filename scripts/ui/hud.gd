@@ -31,10 +31,19 @@ Your vassals defend only their own land. You can command their troops for a few 
 CONTROLS
 Click or drag: select troops. Double-click a soldier: select every soldier of that kind on screen.
 Right-click: direct the selected troops (posts them in the build phase). Right-click your castle: station them there. X cancels orders.
+Stances for your own troops: Q aggressive, E defensive (stay within a hex and a half), R stand ground, T no attack. Troops only go where you've explored.
 Space: start the wave.  P: pause.  Esc: clear the selection, or open the menu.  H: this page.
 WASD, arrows or middle-drag: pan.  Mouse wheel: zoom.  M: mute.  F1: debug tools (F2 unlimited gold, F3 unlimited build time)."""
 
 var game: Game
+
+## Stance buttons for selected troops: label, stance, what it does (tooltip).
+const STANCE_BUTTONS := [
+	["Aggressive  [Q]", Unit.Stance.AGGRESSIVE, "Answer any enemy that comes near their post or castle."],
+	["Defensive  [E]", Unit.Stance.DEFENSIVE, "Fight only within a hex and a half of their post or castle, then come back."],
+	["Stand ground  [R]", Unit.Stance.STAND_GROUND, "Hold this spot: fight only enemies within reach, never chase."],
+	["No attack  [T]", Unit.Stance.NO_ATTACK, "Never fight, even when hit. For pulling troops back."],
+]
 
 var _status: Label
 var _start_button: Button
@@ -47,6 +56,7 @@ var _overlay := Overlay.NONE
 var _overlay_layer: Control
 var _overlay_box: VBoxContainer
 var _message: Label
+var _hover_hint: Label
 ## The big countdown to the next wave, shown in the build phase.
 var _clock: Label
 var _hourglass: Hourglass
@@ -96,6 +106,7 @@ func _process(delta: float) -> void:
 		return
 	refresh_bar()
 	_place_tile_bar()
+	_place_hover_hint()
 	if game.phase == Game.Phase.WAVE:
 		_inspector_timer -= delta
 		if _inspector_timer <= 0.0:
@@ -416,12 +427,23 @@ func _inspect_units() -> void:
 				lines.append("%s's troops: unlimited command (Crusade)" % lord.lord_name)
 			else:
 				lines.append("%s's troops: %.0fs of command left" % [lord.lord_name, lord.command_time_left])
+	var stances := {}
+	var any_mine := false
+	for u in g.selected_units:
+		if u.owner_id == HexMap.PLAYER:
+			any_mine = true
+			stances[Unit.STANCE_NAMES[u.stance]] = stances.get(Unit.STANCE_NAMES[u.stance], 0) + 1
+	if any_mine:
+		lines.append("Stance: " + _count_text(stances))
 	lines.append("")
 	lines.append("Build phase: right-click ground to post them there (vassals only on their lord's land). X sends them home.")
 	lines.append("During a wave: right-click ground to direct them.")
 	lines.append("Right-click one of your castles to station your troops there.")
 	_inspector_body.text = "\n".join(lines)
 	_add_action("Cancel orders  [X]", g.clear_selected_orders, true)
+	var why := "" if any_mine else "Vassal troops fight their lord's way. Stances are for your own troops."
+	for s in STANCE_BUTTONS:
+		_add_action(s[0], g.set_selected_stance.bind(s[1]), any_mine, why if why != "" else s[2])
 
 
 func _inspect_card(card: Card) -> void:
@@ -429,7 +451,7 @@ func _inspect_card(card: Card) -> void:
 	_inspector_title.text = card.title()
 	_inspector_body.text = card.description() + "\n\nClick a highlighted hex to play it."
 	_add_action("Discard  [Del]",
-		func(): g.discard_card(g.selected_card), g.can_discard())
+		func(): g.discard_card(g.selected_card), g.can_discard(), g.why_not_discard())
 
 
 func _inspect_hex(hex: Vector2i) -> void:
@@ -497,36 +519,55 @@ func _refresh_tile_bar() -> void:
 	var castle := g.castle_at(hex)
 	if tile_owner == HexMap.NO_OWNER:
 		_tile_action(ActionButton.Icon.CLAIM, "Claim this land for yourself.\nYou get its gold and it raises troops for your nearest castle.",
-			Balance.CLAIM_COST, Game.PLAYER_COLOR, g.claim.bind(hex), g.can_claim(hex))
+			Balance.CLAIM_COST, Game.PLAYER_COLOR, g.claim.bind(hex), g.why_not_claim(hex))
 		for lord in g.grantable_lords(hex):
 			_tile_action(ActionButton.Icon.GRANT, "Grant this land to %s.\nThey get its gold and it raises troops for them." % lord.lord_name,
-				Balance.GRANT_COST, lord.color, g.grant.bind(hex, lord), g.can_grant(hex, lord))
+				Balance.GRANT_COST, lord.color, g.grant.bind(hex, lord), g.why_not_grant(hex, lord))
 	elif tile_owner == HexMap.PLAYER:
 		if castle == null:
 			if g.hex_map.level_of(hex) < Balance.TILE_MAX_LEVEL:
 				_tile_action(ActionButton.Icon.LEVEL, "Upgrade the land to level %d.\n%s" % [g.hex_map.level_of(hex) + 1, _level_line(hex)],
-					Balance.TILE_UPGRADE_COST, Color.WHITE, g.level_tile.bind(hex), g.can_level_tile(hex))
+					Balance.TILE_UPGRADE_COST, Color.WHITE, g.level_tile.bind(hex), g.why_not_level_tile(hex))
 			_tile_action(ActionButton.Icon.CASTLE, "Build a castle here.\nTroops can report to it, and it shoots at enemies in range.",
-				Balance.CASTLE_BUILD_COST, Color.WHITE, g.build_castle.bind(hex), g.can_build_castle(hex))
+				Balance.CASTLE_BUILD_COST, Color.WHITE, g.build_castle.bind(hex), g.why_not_build_castle(hex))
 			_tile_action(ActionButton.Icon.RELEASE, "Release this land: it lies fallow, unowned.",
-				Balance.RELEASE_COST, Color.WHITE, g.release.bind(hex), g.can_release(hex))
+				Balance.RELEASE_COST, Color.WHITE, g.release.bind(hex), g.why_not_release(hex))
 		else:
 			var castle_tip := "Upgrade the castle to level %d: more HP, harder arrows, more troops." % (castle.level + 1)
 			if castle.owner_id == HexMap.PLAYER and castle.level + 1 == Balance.CASTLE_MAX_LEVEL:
 				castle_tip += "
 Top level: you can hold %d more land." % Balance.CAP_PER_MAX_CASTLE
 			_tile_action(ActionButton.Icon.UPGRADE_CASTLE, castle_tip,
-				Balance.CASTLE_UPGRADE_COST, Color.WHITE, g.upgrade_castle.bind(castle), g.can_upgrade(castle))
+				Balance.CASTLE_UPGRADE_COST, Color.WHITE, g.upgrade_castle.bind(castle), g.why_not_upgrade(castle))
 	_tile_bar.visible = _tile_actions.get_child_count() > 0
 	_tile_bar.reset_size()
 	_place_tile_bar()
 
 
-func _tile_action(id: int, tip: String, cost: int, col: Color, callback: Callable, enabled: bool) -> void:
+## `why_not`: why the action can't be taken now ("" if it can); shown in the tooltip.
+func _tile_action(id: int, tip: String, cost: int, col: Color, callback: Callable, why_not: String) -> void:
 	var b := ActionButton.new()
-	b.setup(id, tip, "%dg" % cost if cost > 0 else "free", col, enabled)
+	if why_not != "":
+		tip += "\n\nCan't right now: " + why_not
+	b.setup(id, tip, "%dg" % cost if cost > 0 else "free", col, why_not == "")
 	b.pressed.connect(callback)
 	_tile_actions.add_child(b)
+
+
+## Shows why the selected card can't go where the mouse is.
+func _place_hover_hint() -> void:
+	var why := game.hover_reason
+	_hover_hint.visible = why != ""
+	if not _hover_hint.visible:
+		return
+	if _hover_hint.text != why:
+		_hover_hint.text = why
+		_hover_hint.reset_size()
+	var p := get_viewport().get_mouse_position() + Vector2(18, 18)
+	var screen := get_viewport().get_visible_rect().size
+	p.x = minf(p.x, screen.x - _hover_hint.size.x - 8)
+	p.y = minf(p.y, screen.y - _hover_hint.size.y - 8)
+	_hover_hint.position = p
 
 
 ## Keeps the action bar floating just above the selected tile.
@@ -605,9 +646,12 @@ func _count_text(counts: Dictionary) -> String:
 	return ", ".join(parts)
 
 
-func _add_action(text: String, callback: Callable, enabled: bool) -> void:
+## `tip`: the tooltip (when disabled, why the action can't be taken).
+func _add_action(text: String, callback: Callable, enabled: bool, tip := "") -> void:
 	var b := _button(text, callback)
 	b.disabled = not enabled
+	if tip != "":
+		b.tooltip_text = tip
 	_inspector_buttons.add_child(b)
 
 
@@ -640,11 +684,25 @@ func _build() -> void:
 	_message = Label.new()
 	_anchor(_message, 0.5, 0, 0.5, 0, -400, 162, 400, 188)
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_message.add_theme_font_size_override("font_size", 18)
 	_message.add_theme_color_override("font_outline_color", Color.BLACK)
 	_message.add_theme_constant_override("outline_size", 5)
 	add_child(_message)
+	# Why the selected card can't go on the hovered hex, beside the cursor.
+	_hover_hint = Label.new()
+	_hover_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_hint.custom_minimum_size = Vector2(300, 0)
+	_hover_hint.add_theme_font_size_override("font_size", 15)
+	var hint_box := StyleBoxFlat.new()
+	hint_box.bg_color = Color(0.1, 0.07, 0.05, 0.9)
+	hint_box.set_corner_radius_all(4)
+	hint_box.set_content_margin_all(7)
+	_hover_hint.add_theme_stylebox_override("normal", hint_box)
+	_hover_hint.visible = false
+	add_child(_hover_hint)
 	_clock = Label.new()
 	_anchor(_clock, 0.5, 0, 0.5, 0, -200, 122, 200, 158)
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
